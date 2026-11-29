@@ -9,7 +9,18 @@ Suite de prise de contrôle à distance multiplateforme (Windows, macOS, Linux, 
 | **Host** (`host/`, Rust) | Service installé sur une machine destinée à être contrôlée sans surveillance. |
 | **Serveur** (`server/`, Rust) | Rendezvous + relay auto-hébergeable, carnet d'adresses, entités, parcs de machines, RBAC et groupes de sécurité. |
 
-Client et host choisissent leur serveur : un serveur auto-hébergé, ou le serveur officiel (une session relay à la fois par IP, 10 minutes maximum, sans gestion de parc). Dans tous les cas le relay ne voit que des octets chiffrés : l'image et les entrées sont chiffrées entre les deux appareils (Noise XX).
+Client et host choisissent leur serveur : un serveur auto-hébergé, ou le serveur officiel.
+
+| | **Auto-hébergé** | **Serveur officiel** |
+| --- | --- | --- |
+| Mise en place | Serveur à déployer et maintenir ([deploy](deploy/README.md)) | Aucune, prêt à l'emploi |
+| Sessions via le relay | Sans limite par défaut, réglables | Une à la fois par IP, 10 min et 5 Mbit/s maximum |
+| Sessions en connexion directe | Sans limite | Sans limite |
+| Gestion de parc et console d'admin web | Oui | Non |
+| Métadonnées (ID, adresses IP) | Sur votre infrastructure | Sur le serveur officiel |
+| Coût | Celui de l'hébergement | Gratuit |
+
+Le serveur officiel convient aux dépannages ponctuels, l'auto-hébergement à un usage régulier ou en entreprise. Dans tous les cas le relay ne voit que des octets chiffrés : l'image et les entrées sont chiffrées entre les deux appareils (Noise XX).
 
 ## État
 
