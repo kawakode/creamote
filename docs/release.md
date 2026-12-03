@@ -1,9 +1,8 @@
 # Publier une version
 
-1. Mettre la même version dans `Cargo.toml` (`[workspace.package]`) et `client/src-tauri/tauri.conf.json`, puis fusionner dans `main`.
-2. Poser l'étiquette : `git tag v0.2.0 && git push origin v0.2.0`.
-3. Le workflow [Release](../.github/workflows/release.yml) construit les paquets, les signe si les secrets sont configurés, publie l'image du serveur sur `ghcr.io/kawakode/creamote/creamote-server` et crée une **release en brouillon** avec `SHA256SUMS`.
-4. Vérifier le brouillon, puis le publier.
+1. Poser l'étiquette sur le commit à publier : `git tag v0.2.0 && git push origin v0.2.0`. L'étiquette fait foi : le workflow inscrit sa version (`X.Y.Z`, sans suffixe) dans `Cargo.toml`, les `Cargo.lock`, `client/src-tauri/tauri.conf.json` et `android/app/build.gradle.kts` avant de construire (`tools/set-version.py`, rien n'est commité). Les versions des fichiers du dépôt ne servent qu'aux constructions sans étiquette ; les remettre à jour de temps en temps (`python3 tools/set-version.py 0.2.0`) reste plus lisible.
+2. Le workflow [Release](../.github/workflows/release.yml) construit les paquets, les signe si les secrets sont configurés, publie l'image du serveur sur `ghcr.io/kawakode/creamote/creamote-server` et crée une **release en brouillon** avec `SHA256SUMS`.
+3. Vérifier le brouillon, puis le publier.
 
 Lancé à la main (Actions > Release > Run workflow), le workflow construit tout sans rien publier : les paquets sont dans les artefacts du run.
 
