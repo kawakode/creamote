@@ -1,8 +1,10 @@
 name: Release
 
 # Une étiquette vX.Y.Z construit tous les paquets et crée une release en
-# brouillon. Lancé à la main (workflow_dispatch), il construit les paquets
-# sans rien publier (artefacts du workflow) : pratique pour tester.
+# brouillon. L'étiquette fait foi : sa version est inscrite dans Cargo.toml,
+# tauri.conf.json, etc. avant la construction (tools/set-version.py).
+# Lancé à la main (workflow_dispatch), il construit les paquets sans rien
+# publier (artefacts du workflow) : pratique pour tester.
 #
 # Les signatures sont facultatives : chaque étape de signature est sautée
 # tant que ses secrets ne sont pas configurés. Voir docs/release.md.
@@ -34,13 +36,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: v
-        name: version du workspace (et de l'étiquette)
+        name: version (étiquette, sinon fichiers du dépôt)
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          client=$(sed -n 's/^  "version": "\(.*\)",/\1/p' client/src-tauri/tauri.conf.json)
-          test "$version" = "$client" || { echo "client $client ≠ workspace $version"; exit 1; }
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            test "$GITHUB_REF_NAME" = "v$version" || { echo "étiquette $GITHUB_REF_NAME ≠ v$version"; exit 1; }
+            # L'étiquette fait foi : vX.Y.Z → X.Y.Z, inscrite dans les fichiers
+            # du dépôt par tools/set-version.py au début de chaque construction.
+            version=${GITHUB_REF_NAME#v}
+            echo "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
+              || { echo "étiquette $GITHUB_REF_NAME : attendu vX.Y.Z"; exit 1; }
+          else
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            client=$(sed -n 's/^  "version": "\(.*\)",/\1/p' client/src-tauri/tauri.conf.json)
+            test "$version" = "$client" || { echo "client $client ≠ workspace $version"; exit 1; }
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: tauri
@@ -66,6 +73,8 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: version dans les fichiers du dépôt
+        run: python3 tools/set-version.py "$VERSION"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -113,6 +122,8 @@ jobs:
       SIGN: ${{ secrets.AZURE_CLIENT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: version dans les fichiers du dépôt
+        run: python tools/set-version.py $env:VERSION
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -188,6 +199,8 @@ jobs:
       SIGN: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: version dans les fichiers du dépôt
+        run: python3 tools/set-version.py "$VERSION"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -276,6 +289,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - name: version dans les fichiers du dépôt
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: python3 tools/set-version.py "$VERSION"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
