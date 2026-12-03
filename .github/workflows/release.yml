@@ -303,7 +303,12 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}/creamote-server"
-          docker build -f deploy/Dockerfile -t "$image:$VERSION" -t "$image:latest" .
+          # Le label source rattache le paquet au dépôt sur ghcr.io (sans lui,
+          # le premier envoi avec GITHUB_TOKEN peut être refusé : « denied »).
+          docker build -f deploy/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -t "$image:$VERSION" -t "$image:latest" .
           docker push "$image:$VERSION"
           docker push "$image:latest"
 

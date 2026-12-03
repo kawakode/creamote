@@ -90,6 +90,9 @@ def gradle(path: Path, version: str) -> str:
 
 
 def main() -> None:
+    # La console Windows (cp1252) ne sait pas écrire « → » : sortie en UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
     if len(args) != 1:
         sys.exit(__doc__)
