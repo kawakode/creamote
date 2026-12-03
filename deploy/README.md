@@ -4,10 +4,36 @@ Le serveur écoute en **UDP** (QUIC) sur le port 21400 par défaut. Au premier d
 
 ## Docker
 
+[`docker-compose.yml`](docker-compose.yml) utilise l'image publiée par le workflow [Release](../.github/workflows/release.yml) à chaque version : `ghcr.io/kawakode/creamote/creamote-server`, étiquetée avec le numéro de version (`1.2.0`) et `latest`. Seul ce fichier est nécessaire, pas besoin de cloner le dépôt.
+
 ```sh
 docker compose -f deploy/docker-compose.yml up -d
-docker compose -f deploy/docker-compose.yml logs creamote-server
+docker compose -f deploy/docker-compose.yml logs creamote-server   # affiche l'empreinte
 ```
+
+Par défaut le compose suit `latest`. Pour figer une version, définissez `CREAMOTE_VERSION` (dans l'environnement ou un fichier `.env` à côté du compose) :
+
+```sh
+CREAMOTE_VERSION=1.2.0 docker compose -f deploy/docker-compose.yml up -d
+```
+
+Mise à jour : récupérez la nouvelle image puis recréez le conteneur. Le volume `creamote-data` est conservé, donc l'empreinte aussi.
+
+```sh
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+### Construire depuis les sources
+
+[`docker-compose.build.yml`](docker-compose.build.yml) est la même configuration, mais construit l'image localement avec [`Dockerfile`](Dockerfile) à partir du dépôt cloné : utile pour tester une branche ou une modification. Relancez avec `--build` après chaque changement de code.
+
+```sh
+docker compose -f deploy/docker-compose.build.yml up -d --build
+docker compose -f deploy/docker-compose.build.yml logs creamote-server
+```
+
+Les deux fichiers portent le même nom de projet Compose (`deploy`) et le même volume : passer de l'un à l'autre conserve les données et l'empreinte. Utilisez le même `-f` pour toutes les commandes (`logs`, `run`, `down`…).
 
 ## Binaire
 
@@ -34,7 +60,7 @@ Créer le premier super-administrateur (le mot de passe est lu sur l'entrée sta
 
 ```sh
 creamote-server --data-dir /var/lib/creamote user-add --email admin@example.org --name Admin --superadmin
-# Docker :
+# Docker (ou deploy/docker-compose.build.yml) :
 docker compose -f deploy/docker-compose.yml run --rm -T creamote-server user-add --email admin@example.org --name Admin --superadmin
 ```
 

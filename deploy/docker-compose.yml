@@ -1,11 +1,11 @@
-# Serveur Creamote auto-hébergé.
+# Serveur Creamote auto-hébergé, depuis l'image publiée à chaque release.
 #   docker compose -f deploy/docker-compose.yml up -d
 #   docker compose -f deploy/docker-compose.yml logs creamote-server   # affiche l'empreinte
+# Construire depuis les sources : docker-compose.build.yml.
 services:
   creamote-server:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+    # CREAMOTE_VERSION fige une version (ex. 1.2.0) ; latest par défaut.
+    image: ghcr.io/kawakode/creamote/creamote-server:${CREAMOTE_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "21400:21400/udp"
