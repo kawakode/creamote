@@ -255,6 +255,10 @@ jobs:
             codesign --force --identifier org.creamote.cli --sign - universal/creamote-cli
           fi
           ditto -c -k universal/creamote-cli "dist/creamote-cli-$VERSION-macos.zip"
+          # Quick Support : bundle .app renommé par le serveur pour chaque
+          # organisation (docs/adr/0006-packages-generes.md).
+          packaging/macos/build-qs-app.sh universal/creamote-host "$VERSION" \
+            "dist/creamote-qs-$VERSION-macos.zip"
       - name: notarisation du host
         if: env.SIGN == 'true'
         env:
@@ -266,6 +270,16 @@ jobs:
           xcrun notarytool submit "$pkg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
             --team-id "$APPLE_TEAM_ID" --wait
           xcrun stapler staple "$pkg"
+          # Quick Support : la notarisation porte sur le contenu du bundle
+          # (le serveur ne change que son nom) ; ticket agrafé dans le bundle.
+          qs="dist/creamote-qs-$VERSION-macos.zip"
+          xcrun notarytool submit "$qs" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait
+          tmp=$(mktemp -d)
+          ditto -x -k "$qs" "$tmp"
+          xcrun stapler staple "$tmp/Creamote Support.app"
+          rm "$qs"
+          ditto -c -k --keepParent "$tmp/Creamote Support.app" "$qs"
       - name: client universel (dmg), signé et notarisé par Tauri si configuré
         working-directory: client/src-tauri
         env:

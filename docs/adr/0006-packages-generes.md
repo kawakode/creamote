@@ -1,6 +1,6 @@
 # ADR 0006 : packages générés par le serveur (déploiement managé, Quick Support)
 
-- Statut : accepté (étape 1 : PR #29 ; étape 2 : Quick Support Windows et Linux)
+- Statut : accepté (étape 1 : PR #29 ; étape 2 : Quick Support Windows et Linux ; étape 3 : Quick Support macOS)
 - Date : 2026-12-08
 
 ## Contexte
@@ -39,7 +39,7 @@ Le host lit l'étiquette de **son propre exécutable** au démarrage (Quick Supp
 
 ### Cas particulier : Quick Support macOS (`.app`)
 
-Une application ad hoc ou Developer ID est scellée : tout ajout dans le bundle invalide la signature (« application endommagée »), et App Translocation empêche de lire un fichier posé à côté. Le seul élément libre est **le nom du bundle**. Le serveur livre donc un `.zip` contenant `Creamote Support (<hôte public>~<code>).app` : l'application lit son nom, puis demande sa configuration en HTTPS à `https://<hôte public>/api/v1/public/qs/<code>` (certificat web vérifié normalement). Cela suppose une console joignable publiquement (`--public-url`), ce que le lien public exige déjà.
+Une application ad hoc ou Developer ID est scellée : tout ajout dans le bundle invalide la signature (« application endommagée »), et App Translocation empêche de lire un fichier posé à côté. Le seul élément libre est **le nom du bundle**. Le serveur livre donc un `.zip` contenant `Creamote Support [<hôte public>~<code>].app` (le `:` d'un port écrit `_`), en recopiant les fichiers de l'archive de la release sans les recompresser : l'application lit son nom, puis demande sa configuration en HTTPS à `https://<hôte public>/api/v1/public/qs/<code>` (certificat web vérifié normalement). Cela suppose une console joignable publiquement en HTTPS (`--public-url https://…`) : sans elle, le Quick Support macOS n'est pas proposé. Le bundle (`packaging/macos/build-qs-app.sh`) est signé ad hoc, ou Developer ID et notarisé quand les secrets existent : le nom n'entrant ni dans la signature ni dans le ticket de notarisation, les deux restent valides.
 
 ### Côté serveur
 

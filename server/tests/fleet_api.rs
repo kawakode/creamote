@@ -1352,9 +1352,11 @@ async fn support_packages_publish_a_tagged_quick_support() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("creamote-qs-1.2.3-linux-x86_64"), b"\x7fELF qs").unwrap();
     std::fs::write(dir.join("creamote-host-1.2.3-macos.pkg"), b"xar!").unwrap();
+    std::fs::write(dir.join("creamote-qs-1.2.3-macos.zip"), mac_zip()).unwrap();
     let api = Api::with(api::Services {
         server_address: Some("relay.example.org:21400".into()),
         server_pin: "cd".repeat(32),
+        public_url: Some("https://admin.example.org".into()),
         packages_dir: Some(dir.clone()),
         ..api::Services::ephemeral()
     })
@@ -1379,11 +1381,14 @@ async fn support_packages_publish_a_tagged_quick_support() {
     assert_eq!(s, StatusCode::CREATED, "{pkg}");
     let path = pkg["path"].as_str().unwrap().to_owned();
     assert!(path.starts_with("/qs/"));
-    assert_eq!(pkg["url"], Value::Null);
+    assert_eq!(
+        pkg["url"].as_str().unwrap(),
+        format!("https://admin.example.org{path}")
+    );
     let (_, list) = api.get(&e("/support-packages"), &alice).await;
     assert_eq!(list["packages"].as_array().unwrap().len(), 1);
-    // Seul le Quick Support est proposé (pas les installeurs du host).
-    assert_eq!(list["files"].as_array().unwrap().len(), 1);
+    // Seuls les Quick Support sont proposés (pas les installeurs du host).
+    assert_eq!(list["files"].as_array().unwrap().len(), 2);
     assert_eq!(api.get(&e("/support-sessions"), &alice).await.1, json!([]));
 
     let (s, _, page) = api.raw(&path).await;
@@ -1410,6 +1415,32 @@ async fn support_packages_publish_a_tagged_quick_support() {
     );
     assert!(api.db.support_package(code).await.unwrap().is_some());
 
+    // macOS : bundle renommé, configuration lue sur l'URL publique.
+    let (s, _, z) = api
+        .raw(&format!("{path}/creamote-qs-1.2.3-macos.zip"))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let a = zip::ZipArchive::new(std::io::Cursor::new(z)).unwrap();
+    let app = format!("Creamote Support [admin.example.org~{code}].app/Contents/MacOS/creamote-qs");
+    assert!(
+        a.file_names().any(|n| n == app),
+        "{:?}",
+        a.file_names().collect::<Vec<_>>()
+    );
+    let (s, cfg) = api
+        .call(
+            Method::GET,
+            &format!("/api/v1/public/qs/{code}"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        cfg,
+        json!({ "server": "relay.example.org:21400", "server_pin": "cd".repeat(32), "org": "ACME" })
+    );
+
     assert_eq!(
         api.delete(&e(&format!("/support-packages/{}", id(&pkg))), &alice)
             .await,
@@ -1417,5 +1448,27 @@ async fn support_packages_publish_a_tagged_quick_support() {
     );
     assert_eq!(api.raw(&path).await.0, StatusCode::NOT_FOUND);
     assert!(api.db.support_package(code).await.unwrap().is_none());
+    assert_eq!(
+        api.call(
+            Method::GET,
+            &format!("/api/v1/public/qs/{code}"),
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn mac_zip() -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    w.start_file("Creamote Support.app/Contents/MacOS/creamote-qs", opts)
+        .unwrap();
+    w.write_all(b"macho").unwrap();
+    w.finish().unwrap().into_inner()
 }

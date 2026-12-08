@@ -30,6 +30,10 @@ Même démarche : double-cliquez sur le `.pkg`, fermez l'avertissement, puis **R
 sudo installer -pkg creamote-host-<v>-macos.pkg -target /
 ```
 
+## Quick Support (`.zip`)
+
+Le programme d'assistance téléchargé depuis le lien Quick Support d'une organisation : ouvrez l'archive, faites un clic droit sur **Creamote Support […]** puis **Ouvrir** (ou **Réglages Système > Confidentialité et sécurité > Ouvrir quand même**). Autorisez ensuite **Enregistrement de l'écran** (et **Accessibilité** pour que le technicien puisse contrôler) dans **Confidentialité et sécurité**, puis relancez l'application. Ne renommez pas l'application : son nom contient le code de l'organisation.
+
 ## CLI (`.zip`)
 
 ```sh

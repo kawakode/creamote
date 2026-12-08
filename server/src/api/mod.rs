@@ -275,6 +275,7 @@ pub fn router(db: Db, services: Services) -> Router {
         )
         .route("/relay", get(relay::websocket))
         .route("/tickets", post(device::issue_ticket))
+        .route("/public/qs/{code}", get(quick::public_config))
         .route("/server-info", get(server_info));
     let state = AppState {
         db,

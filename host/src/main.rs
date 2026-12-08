@@ -328,7 +328,7 @@ fn main() -> anyhow::Result<()> {
     if args.command.is_none()
         && !args.service
         && args.server.is_none()
-        && let Some(qs) = QuickSupport::detect()
+        && let Some(qs) = QuickSupportSource::detect()
     {
         return tokio::runtime::Runtime::new()?.block_on(run_quick_support(qs, args.encoder));
     }
@@ -345,28 +345,114 @@ struct QuickSupport {
     org: String,
 }
 
-impl QuickSupport {
+/// D'où vient la configuration du Quick Support.
+enum QuickSupportSource {
+    /// Étiquette de l'exécutable (Windows, Linux).
+    Tagged(QuickSupport),
+    /// Nom du bundle macOS (`Creamote Support [<hôte>~<code>].app`) : la
+    /// configuration est lue sur l'URL publique HTTPS de la console.
+    Bundle { host: String, code: String },
+}
+
+impl QuickSupportSource {
     /// Configuration embarquée dans l'exécutable en cours, s'il s'agit d'un
     /// Quick Support.
     fn detect() -> Option<Self> {
         let exe = std::env::current_exe().ok()?;
-        let tag = creamote_tag::read_file(&exe).ok()??;
-        let cfg = HostConfig::parse(std::str::from_utf8(&tag).ok()?).ok()?;
-        Some(Self {
-            server: cfg.server?,
-            pin: cfg.server_pin?.parse().ok()?,
-            code: cfg.support_code?,
-            org: cfg.org.unwrap_or_default(),
+        if let Some(tag) = creamote_tag::read_file(&exe).ok().flatten() {
+            let cfg = HostConfig::parse(std::str::from_utf8(&tag).ok()?).ok()?;
+            return Some(Self::Tagged(QuickSupport {
+                server: cfg.server?,
+                pin: cfg.server_pin?.parse().ok()?,
+                code: cfg.support_code?,
+                org: cfg.org.unwrap_or_default(),
+            }));
+        }
+        let app = exe
+            .ancestors()
+            .filter_map(|p| p.file_name()?.to_str())
+            .find(|n| n.ends_with(".app"))?;
+        let (host, code) = parse_bundle_name(app)?;
+        Some(Self::Bundle { host, code })
+    }
+
+    async fn resolve(self) -> anyhow::Result<QuickSupport> {
+        let (host, code) = match self {
+            Self::Tagged(qs) => return Ok(qs),
+            Self::Bundle { host, code } => (host, code),
+        };
+        #[derive(serde::Deserialize)]
+        struct Config {
+            server: String,
+            server_pin: String,
+            org: String,
+        }
+        let url = format!("https://{host}/api/v1/public/qs/{code}");
+        let resp = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()?
+            .get(&url)
+            .send()
+            .await
+            .with_context(|| format!("{host} injoignable"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(
+                creamote_net::NetError::Support(creamote_net::SupportStatus::InvalidCode).into(),
+            );
+        }
+        let c: Config = resp.error_for_status()?.json().await?;
+        Ok(QuickSupport {
+            server: c.server,
+            pin: c
+                .server_pin
+                .parse()
+                .map_err(|e| anyhow::anyhow!("empreinte du serveur invalide : {e}"))?,
+            code,
+            org: c.org,
         })
     }
+}
+
+/// `Creamote Support [<hôte>~<code>].app` → (hôte[:port], code). Le `:` du
+/// port est écrit `_` dans le nom (voir `server/src/packages.rs`).
+fn parse_bundle_name(app: &str) -> Option<(String, String)> {
+    let inner = app.strip_suffix(".app")?;
+    let inner = &inner[inner.rfind('[')? + 1..];
+    // Texte après le crochet toléré (« … copie.app » du Finder).
+    let (inner, _) = inner.split_once(']')?;
+    let (host, code) = inner.split_once('~')?;
+    let host_ok = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b));
+    let code_ok = code.len() == 40 && code.bytes().all(|b| b.is_ascii_hexdigit());
+    (host_ok && code_ok).then(|| (host.replace('_', ":"), code.to_owned()))
 }
 
 /// Lance le Quick Support : fenêtre avec l'ID, sessions sur ticket de
 /// l'organisation et toujours avec le consentement de l'utilisateur présent.
 /// Fermer la fenêtre arrête le programme.
-async fn run_quick_support(qs: QuickSupport, encoder: Preference) -> anyhow::Result<()> {
+async fn run_quick_support(source: QuickSupportSource, encoder: Preference) -> anyhow::Result<()> {
     support_window::hide_own_console();
     creamote_capture::init();
+    let qs = match source.resolve().await {
+        Ok(qs) => qs,
+        Err(e) => {
+            eprintln!("Quick Support : {e:#}");
+            let why = if matches!(
+                e.downcast_ref::<creamote_net::NetError>(),
+                Some(creamote_net::NetError::Support(_))
+            ) {
+                "Ce programme d'assistance a expiré ou a été révoqué. \
+                 Demandez un nouveau lien à votre interlocuteur."
+                    .to_owned()
+            } else {
+                format!("Le serveur d'assistance est injoignable.\n\n{e:#}")
+            };
+            support_window::show(&why, "Fermer");
+            std::process::exit(1);
+        }
+    };
     // Identité éphémère : un nouvel ID à chaque lancement, rien n'est écrit
     // sur la machine.
     let identity = Arc::new(DeviceIdentity::generate());
@@ -883,4 +969,32 @@ async fn session(
     );
     let (tx, rx) = chan.split();
     Ok(host::serve_with(tx, rx, policy, media, ctx.sharing()).await?)
+}
+
+#[cfg(test)]
+mod quick_support_tests {
+    use super::parse_bundle_name;
+
+    #[test]
+    fn bundle_name_carries_host_and_code() {
+        let code = "ab".repeat(20);
+        assert_eq!(
+            parse_bundle_name(&format!(
+                "Creamote Support [admin.example.org_8443~{code}].app"
+            )),
+            Some(("admin.example.org:8443".to_owned(), code.clone()))
+        );
+        // Renommé par l'utilisateur : seul le dernier crochet compte.
+        assert_eq!(
+            parse_bundle_name(&format!("Copie de Creamote Support [a.org~{code}].app")),
+            Some(("a.org".to_owned(), code.clone()))
+        );
+        assert_eq!(
+            parse_bundle_name(&format!("Creamote Support [a.org~{code}] copie.app")),
+            Some(("a.org".to_owned(), code.clone()))
+        );
+        assert_eq!(parse_bundle_name("Creamote Support.app"), None);
+        assert_eq!(parse_bundle_name(&format!("X [a/b~{code}].app")), None);
+        assert_eq!(parse_bundle_name("X [a.org~court].app"), None);
+    }
 }

@@ -81,7 +81,7 @@ creamote-server --data-dir /var/lib/creamote packages fetch --version latest
 docker compose -f deploy/docker-compose.yml run --rm creamote-server packages fetch
 ```
 
-L'onglet **Quick Support** crée de même un lien public (`/qs/…`) vers un programme d'assistance sans installation (Windows, Linux) propre à l'organisation : la personne à aider le lance et communique l'ID affiché ; seuls les membres de l'organisation qui ont accès au parc choisi s'y connectent, et elle accepte chaque connexion. Les Quick Support connectés sont listés dans le même onglet.
+L'onglet **Quick Support** crée de même un lien public (`/qs/…`) vers un programme d'assistance sans installation (Windows, Linux, et macOS si `--public-url` est en `https://`) propre à l'organisation : la personne à aider le lance et communique l'ID affiché ; seuls les membres de l'organisation qui ont accès au parc choisi s'y connectent, et elle accepte chaque connexion. Les Quick Support connectés sont listés dans le même onglet.
 
 Les fichiers sont vérifiés avec le `SHA256SUMS` de la release. Les liens publics (`/dl/…`) sont servis par la même adresse que la console : ils exigent `--relay-addr` et, pour des liens corrects derrière un reverse proxy, `--public-url`. Si la console n'est exposée qu'en partie, ouvrez au moins le chemin `/dl/` au public.
 

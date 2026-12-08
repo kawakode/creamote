@@ -29,6 +29,9 @@ pub enum Kind {
     QsWindows,
     /// Quick Support Linux (x86_64) : `creamote-qs-<v>-linux-x86_64`.
     QsLinux,
+    /// Quick Support macOS : `creamote-qs-<v>-macos.zip` (bundle
+    /// `Creamote Support.app`, renommé pour chaque organisation).
+    QsMac,
 }
 
 impl Kind {
@@ -39,7 +42,7 @@ impl Kind {
 
     /// Exécutable Quick Support.
     pub fn is_quick_support(self) -> bool {
-        matches!(self, Kind::QsWindows | Kind::QsLinux)
+        matches!(self, Kind::QsWindows | Kind::QsLinux | Kind::QsMac)
     }
 
     fn of(name: &str) -> Option<Self> {
@@ -48,6 +51,8 @@ impl Kind {
                 Some(Kind::QsWindows)
             } else if name.ends_with("-linux-x86_64") {
                 Some(Kind::QsLinux)
+            } else if name.ends_with("-macos.zip") {
+                Some(Kind::QsMac)
             } else {
                 None
             };
@@ -257,7 +262,7 @@ pub fn generate(file: &BaseFile, deployment: &Deployment) -> anyhow::Result<Gene
             bytes: data,
             signature_removed: false,
         }),
-        Kind::QsWindows | Kind::QsLinux => {
+        Kind::QsWindows | Kind::QsLinux | Kind::QsMac => {
             anyhow::bail!("un Quick Support se génère avec support_binary")
         }
     }
@@ -271,6 +276,36 @@ pub struct Support {
     pub code: String,
     /// Nom de l'organisation, affiché par le Quick Support.
     pub org: String,
+    /// Hôte (et port) de l'URL publique HTTPS de la console : le Quick
+    /// Support macOS y lit sa configuration.
+    pub public_host: Option<String>,
+}
+
+/// Nom du bundle macOS dans la release.
+pub const MAC_APP: &str = "Creamote Support.app";
+
+/// Hôte (et port) d'une URL publique `https://…`, si elle peut servir au
+/// Quick Support macOS.
+pub fn https_host(public_url: &str) -> Option<String> {
+    let rest = public_url.trim().strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let ok = !host.is_empty()
+        && !host.contains('@')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b));
+    ok.then(|| host.to_ascii_lowercase())
+}
+
+/// Nom du bundle macOS pour un package : `Creamote Support [<hôte>~<code>].app`
+/// (`:` du port remplacé par `_`, absent des noms d'hôtes). Le bundle ne peut
+/// rien contenir d'autre sans casser sa signature ; voir
+/// `host/src/main.rs` (`QuickSupport::from_bundle_name`).
+pub fn mac_app_name(public_host: &str, code: &str) -> String {
+    format!(
+        "Creamote Support [{}~{code}].app",
+        public_host.replace(':', "_")
+    )
 }
 
 impl Support {
@@ -293,6 +328,16 @@ pub fn support_binary(file: &BaseFile, support: &Support) -> anyhow::Result<Vec<
         "{} n'est pas un Quick Support",
         file.name
     );
+    if file.kind == Kind::QsMac {
+        let host = support
+            .public_host
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("Quick Support macOS : URL publique https requise"))?;
+        return rename_app_in_zip(
+            &std::fs::read(&file.path)?,
+            &mac_app_name(host, &support.code),
+        );
+    }
     let mut data = std::fs::read(&file.path)?;
     creamote_tag::embed(&mut data, support.host_conf().as_bytes())?;
     Ok(data)
@@ -319,6 +364,23 @@ pub fn msi_with_properties(data: Vec<u8>, props: &[(&str, &str)]) -> anyhow::Res
         bytes: package.into_inner()?.into_inner(),
         signature_removed: signed,
     })
+}
+
+/// Copie l'archive `zip` en renommant le bundle `Creamote Support.app`
+/// (fichiers copiés sans recompression).
+pub fn rename_app_in_zip(zip: &[u8], app: &str) -> anyhow::Result<Vec<u8>> {
+    let mut input = zip::ZipArchive::new(Cursor::new(zip))?;
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut found = false;
+    for i in 0..input.len() {
+        let entry = input.by_index_raw(i)?;
+        let name = entry.name().to_owned();
+        let renamed = name.replacen(MAC_APP, app, 1);
+        found |= renamed != name;
+        out.raw_copy_file_rename(entry, renamed)?;
+    }
+    anyhow::ensure!(found, "archive sans {MAC_APP}");
+    Ok(out.finish()?.into_inner())
 }
 
 /// Script shell qui installe le host depuis `base_url` (lien public du
@@ -401,6 +463,7 @@ mod tests {
             "creamote-qs-0.1.10-windows-x64.exe",
             "creamote-qs-0.1.10-linux-x86_64",
             "creamote-qs-0.1.10-linux-x86_64.sig",
+            "creamote-qs-0.1.10-macos.zip",
             "creamote-cli-0.1.10-windows-x64.zip",
             "SHA256SUMS",
         ] {
@@ -417,6 +480,7 @@ mod tests {
                 "creamote-host-0.1.10-1.x86_64.rpm",
                 "creamote-qs-0.1.10-windows-x64.exe",
                 "creamote-qs-0.1.10-linux-x86_64",
+                "creamote-qs-0.1.10-macos.zip",
             ]
         );
         assert!(files.iter().all(|f| f.version == "0.1.10"));
@@ -487,6 +551,57 @@ mod tests {
                 ("SERVER".to_owned(), "relay.example.org".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn mac_bundle_is_renamed_for_the_package() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .unix_permissions(0o755);
+        w.add_directory("Creamote Support.app/", opts).unwrap();
+        w.start_file("Creamote Support.app/Contents/MacOS/creamote-qs", opts)
+            .unwrap();
+        w.write_all(b"\xcf\xfa\xed\xfe binaire").unwrap();
+        w.start_file("__MACOSX/Creamote Support.app/._x", opts)
+            .unwrap();
+        let zip = w.finish().unwrap().into_inner();
+
+        let host = https_host("https://Admin.Example.org:8443/console/").unwrap();
+        assert_eq!(host, "admin.example.org:8443");
+        let app = mac_app_name(&host, &"ab".repeat(20));
+        assert_eq!(
+            app,
+            format!(
+                "Creamote Support [admin.example.org_8443~{}].app",
+                "ab".repeat(20)
+            )
+        );
+        let out = rename_app_in_zip(&zip, &app).unwrap();
+        let mut a = zip::ZipArchive::new(Cursor::new(out)).unwrap();
+        let names: Vec<String> = a.file_names().map(str::to_owned).collect();
+        assert!(
+            names.contains(&format!("{app}/Contents/MacOS/creamote-qs")),
+            "{names:?}"
+        );
+        assert!(names.contains(&format!("__MACOSX/{app}/._x")));
+        let mut f = a
+            .by_name(&format!("{app}/Contents/MacOS/creamote-qs"))
+            .unwrap();
+        assert_eq!(f.unix_mode().unwrap() & 0o777, 0o755);
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        assert_eq!(data, b"\xcf\xfa\xed\xfe binaire");
+        assert!(rename_app_in_zip(&a_zip_without_app(), &app).is_err());
+        assert_eq!(https_host("http://admin.example.org"), None);
+        assert_eq!(https_host("https://u@evil"), None);
+    }
+
+    fn a_zip_without_app() -> Vec<u8> {
+        let w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.finish().unwrap().into_inner()
     }
 
     #[test]
