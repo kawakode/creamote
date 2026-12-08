@@ -24,6 +24,7 @@ Propriétés facultatives : `HOST_NAME` (sinon le nom de la machine), `RELAY_ONL
    "/Library/Application Support/Creamote/creamote-host" configure \
      --server relay.example.org:21400 --server-pin <empreinte> --enroll-token <jeton>
    ```
+   L'agent déjà lancé par le paquet relit `host.conf` à chaque tentative de connexion : la machine apparaît dans la console en moins d'une minute, sans redémarrage.
 3. Installer le profil [creamote-host-pppc.mobileconfig](creamote-host-pppc.mobileconfig) (remplacer `TEAMID`) : il accorde l'**Accessibilité**. L'**enregistrement de l'écran** ne peut pas être accordé par MDM (règle d'Apple) : le profil permet à l'utilisateur, même standard, de l'autoriser à la première demande.
 
 ## Linux : deb, rpm et Ansible

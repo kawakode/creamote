@@ -359,8 +359,19 @@ async fn run(settings: Settings) -> anyhow::Result<()> {
     tokio::spawn(exit_when_replaced());
     // Mode service : on ne s'arrête jamais, le serveur peut redémarrer ou le
     // réseau disparaître.
+    let mut settings = settings;
     let mut delay = RETRY_MIN;
+    let mut first = true;
     loop {
+        // La configuration système est relue à chaque tentative : `creamote-host
+        // configure` (serveur, jeton d'enrôlement) prend effet sans redémarrer
+        // l'agent que l'installeur a déjà lancé.
+        if !std::mem::take(&mut first) {
+            match Settings::resolve(Args::parse()) {
+                Ok(s) => settings = s,
+                Err(e) => eprintln!("Configuration : {e:#} (réglages précédents conservés)"),
+            }
+        }
         let started = Instant::now();
         match connect_and_serve(&settings, &identity).await {
             Ok(()) => println!("Serveur déconnecté."),
