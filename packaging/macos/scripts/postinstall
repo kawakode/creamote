@@ -1,5 +1,8 @@
 #!/bin/sh
-# Installe l'agent launchd (toutes les sessions) et le démarre pour
-# l'utilisateur connecté.
-"/Library/Application Support/Creamote/creamote-host" service install
+# Rend la commande creamote-host accessible dans le PATH, installe l'agent
+# launchd (toutes les sessions) et le démarre pour l'utilisateur connecté.
+BIN="/Library/Application Support/Creamote/creamote-host"
+mkdir -p /usr/local/bin
+ln -sf "$BIN" /usr/local/bin/creamote-host
+"$BIN" service install
 exit 0
