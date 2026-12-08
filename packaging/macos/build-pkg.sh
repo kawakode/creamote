@@ -21,6 +21,10 @@ if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
     codesign --force --timestamp --options runtime \
         --identifier org.creamote.host \
         --sign "$APPLE_SIGNING_IDENTITY" "$dest/creamote-host"
+else
+    # Signature ad hoc : même identifiant, mais ni Developer ID ni
+    # notarisation (Gatekeeper avertit, voir docs/macos-non-signe.md).
+    codesign --force --identifier org.creamote.host --sign - "$dest/creamote-host"
 fi
 
 pkgbuild --root "$root" \
