@@ -35,7 +35,7 @@ Les exécutables (host, CLI, client) sont signés avant d'être empaquetés, pui
 
 ### macOS : Developer ID et notarisation
 
-Nécessite un compte Apple Developer Program.
+Nécessite un compte Apple Developer Program. Sans ces secrets, le client, le host et la CLI sont signés *ad hoc* et ne sont pas notarisés : la release est publiée quand même, et les utilisateurs doivent autoriser l'app à la main ([procédure](macos-non-signe.md)).
 
 | Secret | Contenu |
 | --- | --- |

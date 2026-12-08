@@ -246,6 +246,8 @@ jobs:
           if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
             codesign --force --timestamp --options runtime --identifier org.creamote.cli \
               --sign "$APPLE_SIGNING_IDENTITY" universal/creamote-cli
+          else
+            codesign --force --identifier org.creamote.cli --sign - universal/creamote-cli
           fi
           ditto -c -k universal/creamote-cli "dist/creamote-cli-$VERSION-macos.zip"
       - name: notarisation du host
@@ -268,6 +270,14 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_CONFIG: ${{ needs.version.outputs.tauri-config }}
         run: |
+          if [ "$SIGN" != 'true' ] || [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            # Sans certificat Developer ID : signature ad hoc (« - »), exigée
+            # pour lancer du code arm64, et pas de notarisation. Une variable
+            # vide ferait échouer Tauri (« no identity found »).
+            echo "::warning::macOS : pas de Developer ID, client signé ad hoc et non notarisé"
+            export APPLE_SIGNING_IDENTITY=-
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
           cargo install tauri-cli --version "^2" --locked
           cargo tauri build --target universal-apple-darwin --config "$TAURI_CONFIG"
           bundle=target/universal-apple-darwin/release/bundle
@@ -356,6 +366,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
+          APPLE_SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
         run: |
+          notes=""
+          if [ "$APPLE_SIGNED" != 'true' ]; then
+            notes="**macOS** : paquets non signés par Apple, voir [comment les ouvrir](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/macos-non-signe.md)."
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --draft --title "Creamote $VERSION" --generate-notes
+            --draft --title "Creamote $VERSION" --notes "$notes" --generate-notes
