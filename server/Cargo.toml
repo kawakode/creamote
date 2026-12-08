@@ -36,12 +36,15 @@ thiserror.workspace = true
 hmac.workspace = true
 sha1.workspace = true
 qrcode.workspace = true
+creamote-tag.workspace = true
 sha2.workspace = true
 base64.workspace = true
 jsonwebtoken.workspace = true
 reqwest.workspace = true
+msi = "0.11"
 
 [dev-dependencies]
+creamote-tag.workspace = true
 ed25519-dalek.workspace = true
 sha2.workspace = true
 base64.workspace = true

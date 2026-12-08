@@ -158,6 +158,21 @@ retour la clé publique avec laquelle le serveur signe les tickets. Il
 l'épingle dans `creamote-host.enrollment` (avec le serveur et son empreinte) :
 les démarrages suivants n'ont plus besoin d'option.
 
+**Packages de déploiement.** Lien public vers les installeurs du host
+préconfigurés pour un parc (voir `docs/adr/0006-packages-generes.md`) :
+
+| Méthode | Chemin | Permission |
+| --- | --- | --- |
+| GET | `/entities/{eid}/deploy-packages` → `{ packages, files, server_address, public_url }` | membre (packages des parcs où `manage_devices`) |
+| POST | `/entities/{eid}/deploy-packages` (`{ fleet_id, name, expires_days? }`) | `manage_devices` sur le parc |
+| DELETE | `/entities/{eid}/deploy-packages/{pid}` (révoque le lien et son jeton) | `manage_devices` sur le parc |
+
+Sans authentification, hors `/api/v1` : `GET /dl/{secret}` (page des
+installeurs) et `GET /dl/{secret}/{fichier}` (fichier personnalisé : `.msi`
+avec les propriétés `SERVER`, `SERVER_PIN`, `ENROLL_TOKEN` ; `.pkg` avec la
+configuration en étiquette ; `creamote-host-install.sh` ; `.deb` et `.rpm`
+tels quels). 30 requêtes par minute et par adresse IP.
+
 **Tickets.** Pour se connecter à une machine enrôlée, le client demande un
 ticket :
 

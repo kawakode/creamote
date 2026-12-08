@@ -48,6 +48,9 @@ const ACTIONS = {
   "binding.delete": "Attribution supprimée",
   "enrollment_token.create": "Jeton d'enrôlement créé",
   "enrollment_token.delete": "Jeton d'enrôlement révoqué",
+  "deploy_package.create": "Package de déploiement créé",
+  "deploy_package.delete": "Package de déploiement révoqué",
+  "deploy_package.download": "Package de déploiement téléchargé",
   "device.enroll": "Machine enrôlée",
   "device.update": "Machine modifiée",
   "device.delete": "Machine retirée",
@@ -642,6 +645,7 @@ async function bookView() {
 const TABS = [
   ["devices", "Machines"],
   ["fleets", "Parcs"],
+  ["deploy", "Déploiement"],
   ["members", "Membres"],
   ["groups", "Groupes"],
   ["roles", "Rôles"],
@@ -688,7 +692,7 @@ async function entityView(eid, tab) {
   const base = `/entities/${encodeURIComponent(eid)}`;
   const can = (p) => ent.permissions.includes(p);
   const ctx = { eid, base, can, ent };
-  const views = { devices: devicesTab, fleets: fleetsTab, members: membersTab, groups: groupsTab, roles: rolesTab, bindings: bindingsTab, audit: auditTab };
+  const views = { devices: devicesTab, fleets: fleetsTab, deploy: deployTab, members: membersTab, groups: groupsTab, roles: rolesTab, bindings: bindingsTab, audit: auditTab };
   const view = views[tab] || devicesTab;
   return [
     h("h1", {}, ent.name),
@@ -778,6 +782,87 @@ async function devicesTab(ctx) {
         h("td", { class: "actions" }, dangerButton("Révoquer", () => del(`${base}/enrollment-tokens/${t.id}`))),
       ]), ""),
     ] : null,
+  ];
+}
+
+function copyButton(text) {
+  return h("button", { type: "button", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash("Copié dans le presse-papiers.");
+    } catch {
+      flash("Copie impossible : sélectionnez le texte.", "error");
+    }
+  } }, "Copier");
+}
+
+/// Commandes de déploiement silencieux à partir du lien public d'un package.
+function deployCommands(url, files) {
+  const by = (kind) => files.find((f) => f.kind === kind)?.name;
+  const out = [];
+  if (by("msi")) out.push(["Windows, en silence (GPO, Intune, RMM…)", `msiexec /i ${url}/${by("msi")} /qn`]);
+  if (by("pkg")) out.push(["macOS, en silence (Jamf, MDM…)",
+    `curl -fsSLo /tmp/creamote-host.pkg ${url}/${by("pkg")} && sudo installer -pkg /tmp/creamote-host.pkg -target /`]);
+  if (by("deb") || by("rpm")) out.push(["Linux", `curl -fsSL ${url}/creamote-host-install.sh | sudo sh`]);
+  return out;
+}
+
+async function deployTab(ctx) {
+  const { base } = ctx;
+  const [data, fleets] = await Promise.all([get(`${base}/deploy-packages`), get(`${base}/fleets`)]);
+  const managed = await manageableFleets(ctx, fleets);
+  const fleetName = Object.fromEntries(fleets.map((f) => [f.id, f.name]));
+  const notes = [];
+  if (!data.server_address) {
+    notes.push(h("div", { class: "banner error", role: "alert" },
+      "Adresse du serveur inconnue : lancez creamote-server avec --relay-addr (ou CREAMOTE_RELAY_ADDR) pour créer des packages."));
+  }
+  if (!data.files.length) {
+    notes.push(h("div", { class: "banner error", role: "alert" },
+      "Aucun installeur du host sur le serveur. Téléchargez ceux de la release avec : ",
+      h("code", {}, "creamote-server packages fetch")));
+  }
+  if (!data.public_url) {
+    notes.push(h("p", { class: "muted small" },
+      "Les liens sont construits avec l'adresse de cette page. Configurez --public-url (CREAMOTE_PUBLIC_URL) pour qu'ils pointent toujours vers l'adresse publique de la console."));
+  }
+  const cards = data.packages.map((p) => {
+    const url = p.url || `${location.origin}${p.path}`;
+    return h("div", { class: "card" },
+      h("h3", {}, p.name, " ", h("span", { class: "muted small" }, `parc ${fleetName[p.fleet_id] || "—"}`)),
+      h("p", {}, "Lien public : ", h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url), " ", copyButton(url)),
+      h("p", { class: "muted small" },
+        `${p.downloads} téléchargement${p.downloads > 1 ? "s" : ""} · créé le ${fmtDate(p.created_at)} · `,
+        p.expires_at ? `expire le ${fmtDate(p.expires_at)}` : "sans expiration"),
+      h("details", {}, h("summary", {}, "Commandes de déploiement silencieux"),
+        deployCommands(url, data.files).flatMap(([label, cmd]) => [
+          h("p", { class: "muted small" }, label, " ", copyButton(cmd)), h("pre", {}, cmd)])),
+      h("div", { class: "actions" }, dangerButton("Révoquer", () => del(`${base}/deploy-packages/${p.id}`))));
+  });
+  const options = fleetOptions(fleets).filter(([id]) => managed.has(id));
+  return [
+    h("p", { class: "muted" },
+      "Un package de déploiement est un lien public vers les installeurs du host, déjà configurés pour enrôler la machine dans un parc. Tout détenteur du lien peut enrôler des machines : révoquez-le quand le déploiement est terminé."),
+    notes,
+    cards.length ? cards : h("p", { class: "empty" }, "Aucun package de déploiement."),
+    options.length === 0 ? null : [
+      h("h2", {}, "Nouveau package"),
+      h("form", { class: "inline card", onsubmit: onSubmit(async (d, f) => {
+        await post(`${base}/deploy-packages`, {
+          fleet_id: d.fleet_id, name: d.name,
+          expires_days: d.expires_days ? Number(d.expires_days) : null,
+        });
+        f.reset();
+        flash("Package créé : partagez son lien public.");
+        await render();
+      }) },
+        h("label", {}, "Parc", select("fleet_id", options)),
+        h("label", {}, "Nom", h("input", { name: "name", required: true, maxlength: 200, placeholder: "Postes du siège" })),
+        h("label", {}, "Validité (jours, vide = jusqu'à révocation)", h("input", { name: "expires_days", type: "number", min: 1, max: 3650 })),
+        h("button", { class: "primary", type: "submit", disabled: !data.server_address }, "Créer")),
+    ],
+    h("p", { class: "muted small" },
+      "Windows : MSI configuré (non signé s'il l'était). macOS : paquet configuré ; sans signature Apple, l'utilisateur l'ouvre par clic droit › Ouvrir. Linux : script qui installe le .deb ou le .rpm puis configure le host."),
   ];
 }
 

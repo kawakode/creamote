@@ -75,6 +75,11 @@ struct Args {
     /// retour de la connexion OIDC et domaine des clés de sécurité WebAuthn.
     #[arg(long, env = "CREAMOTE_PUBLIC_URL")]
     public_url: Option<String>,
+    /// Dossier des fichiers de la release (installeurs du host) que le
+    /// serveur personnalise pour les packages de déploiement. Par défaut :
+    /// `<data-dir>/packages`. Voir `creamote-server packages fetch`.
+    #[arg(long, env = "CREAMOTE_PACKAGES_DIR")]
+    packages_dir: Option<PathBuf>,
     /// Émetteur OpenID Connect (active la connexion SSO).
     #[arg(long, env = "CREAMOTE_OIDC_ISSUER", requires_all = ["oidc_client_id", "public_url"])]
     oidc_issuer: Option<String>,
@@ -106,6 +111,28 @@ enum Command {
         #[arg(long)]
         superadmin: bool,
     },
+    /// Fichiers de la release que le serveur personnalise (packages de
+    /// déploiement).
+    Packages {
+        #[command(subcommand)]
+        action: PackagesAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum PackagesAction {
+    /// Télécharge les installeurs du host d'une release (vérifiés avec son
+    /// SHA256SUMS) dans le dossier des packages.
+    Fetch {
+        /// Version `X.Y.Z`, ou `latest`. Par défaut : celle du serveur.
+        #[arg(long, default_value = env!("CARGO_PKG_VERSION"))]
+        version: String,
+        /// Page des releases (miroir, fork).
+        #[arg(long, default_value = creamote_server::packages::RELEASES)]
+        releases: String,
+    },
+    /// Liste les installeurs disponibles.
+    List,
 }
 
 #[tokio::main]
@@ -122,6 +149,28 @@ async fn main() -> anyhow::Result<()> {
         .database_url
         .clone()
         .unwrap_or_else(|| format!("sqlite://{}", args.data_dir.join("creamote.db").display()));
+
+    let packages_dir = args
+        .packages_dir
+        .clone()
+        .unwrap_or_else(|| args.data_dir.join("packages"));
+    if let Some(Command::Packages { action }) = &args.command {
+        match action {
+            PackagesAction::Fetch { version, releases } => {
+                for name in
+                    creamote_server::packages::fetch(releases, version, &packages_dir).await?
+                {
+                    println!("{}", packages_dir.join(name).display());
+                }
+            }
+            PackagesAction::List => {
+                for f in creamote_server::packages::list(&packages_dir)? {
+                    println!("{}", f.path.display());
+                }
+            }
+        }
+        return Ok(());
+    }
 
     if let Some(Command::UserAdd {
         email,
@@ -204,6 +253,7 @@ async fn main() -> anyhow::Result<()> {
                 allow_unverified_email: args.oidc_allow_unverified_email,
             }),
         public_url: args_public_url.clone(),
+        packages_dir: Some(packages_dir),
     })
     .await?;
 

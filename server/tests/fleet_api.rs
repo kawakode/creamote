@@ -29,10 +29,13 @@ struct Api {
 
 impl Api {
     async fn new() -> Self {
+        Self::with(api::Services::ephemeral()).await
+    }
+
+    async fn with(services: api::Services) -> Self {
         let url = std::env::var("CREAMOTE_TEST_DATABASE_URL")
             .unwrap_or_else(|_| "sqlite::memory:".to_owned());
         let db = Db::connect(&url).await.unwrap();
-        let services = api::Services::ephemeral();
         let ticket_key = services.ticket_key.clone();
         Self {
             app: api::router(db.clone(), services),
@@ -115,6 +118,15 @@ impl Api {
             )
             .await
             .unwrap()
+    }
+
+    /// Requête publique (sans jeton) : statut, en-têtes et corps bruts.
+    async fn raw(&self, path: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        let (parts, body) = resp.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes().to_vec();
+        (parts.status, parts.headers, bytes)
     }
 
     async fn delete(&self, path: &str, token: &str) -> StatusCode {
@@ -1173,4 +1185,163 @@ async fn address_book_is_private() {
     );
     assert_eq!(api.delete(&entry, &alice).await, StatusCode::NO_CONTENT);
     assert_eq!(api.get(book, &alice).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn deploy_packages_embed_enrollment_and_can_be_revoked() {
+    let dir =
+        std::env::temp_dir().join(format!("creamote-deploy-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("creamote-host-1.2.3-macos.pkg"), b"xar!paquet").unwrap();
+    std::fs::write(dir.join("creamote-host_1.2.3_amd64.deb"), b"!<arch>deb").unwrap();
+    let api = Api::with(api::Services {
+        server_address: Some("relay.example.org:21400".into()),
+        server_pin: "ab".repeat(32),
+        public_url: Some("https://admin.example.org/".into()),
+        packages_dir: Some(dir.clone()),
+        ..api::Services::ephemeral()
+    })
+    .await;
+    let (_, alice) = api.user("alice", false).await;
+    let (_, bob) = api.user("bob", false).await;
+    let eid = api.entity("alice").await;
+    let e = |p: &str| format!("/api/v1/entities/{eid}{p}");
+    let fleet = id(&api
+        .post(&e("/fleets"), &alice, json!({ "name": "Siège" }))
+        .await
+        .1);
+    api.post(&e("/members"), &alice, json!({ "email": api.email("bob") }))
+        .await;
+
+    let req = json!({ "fleet_id": fleet, "name": "Postes du siège" });
+    assert_eq!(
+        api.post(&e("/deploy-packages"), &bob, req.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (s, pkg) = api.post(&e("/deploy-packages"), &alice, req).await;
+    assert_eq!(s, StatusCode::CREATED, "{pkg}");
+    let path = pkg["path"].as_str().unwrap().to_owned();
+    assert!(path.starts_with("/dl/"));
+    assert_eq!(
+        pkg["url"].as_str().unwrap(),
+        format!("https://admin.example.org{path}")
+    );
+
+    let (_, list) = api.get(&e("/deploy-packages"), &alice).await;
+    assert_eq!(list["packages"].as_array().unwrap().len(), 1);
+    assert_eq!(list["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        api.get(&e("/deploy-packages"), &bob).await.1["packages"],
+        json!([])
+    );
+    // Le jeton du package n'apparaît pas parmi les jetons d'enrôlement.
+    assert_eq!(api.get(&e("/enrollment-tokens"), &alice).await.1, json!([]));
+
+    // Page publique, sans authentification.
+    let (s, h, page) = api.raw(&path).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        h["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("Siège"), "{page}");
+    assert!(page.contains(&format!("{path}/creamote-host-1.2.3-macos.pkg")));
+    assert!(page.contains(&format!("{path}/creamote-host-install.sh")));
+
+    // Le .pkg porte la configuration ; son jeton enrôle une machine.
+    let (s, h, pkg_file) = api
+        .raw(&format!("{path}/creamote-host-1.2.3-macos.pkg"))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("creamote-host-1.2.3-macos.pkg")
+    );
+    assert!(pkg_file.starts_with(b"xar!paquet"));
+    let conf = String::from_utf8(creamote_tag::find(&pkg_file).unwrap().to_vec()).unwrap();
+    assert!(
+        conf.contains("server = relay.example.org:21400\n"),
+        "{conf}"
+    );
+    assert!(conf.contains(&format!("server_pin = {}\n", "ab".repeat(32))));
+    let token = conf
+        .lines()
+        .find_map(|l| l.strip_prefix("enroll_token = "))
+        .unwrap()
+        .to_owned();
+    for _ in 0..3 {
+        assert!(matches!(
+            api.enroll(&token, &DeviceIdentity::generate()).await,
+            Enrollment::Enrolled { .. }
+        ));
+    }
+
+    // Script Linux : URL publique, .deb servi tel quel.
+    let (s, _, script) = api.raw(&format!("{path}/creamote-host-install.sh")).await;
+    assert_eq!(s, StatusCode::OK);
+    let script = String::from_utf8(script).unwrap();
+    assert!(
+        script.contains(&format!("BASE='https://admin.example.org{path}'")),
+        "{script}"
+    );
+    assert!(script.contains("DEB='creamote-host_1.2.3_amd64.deb'"));
+    assert!(script.contains(&format!("--enroll-token '{token}'")));
+    assert_eq!(
+        api.raw(&format!("{path}/creamote-host_1.2.3_amd64.deb"))
+            .await
+            .2,
+        b"!<arch>deb"
+    );
+    assert_eq!(
+        api.raw(&format!("{path}/../../etc/passwd")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api.raw(&format!("{path}/creamote-host-9.9.9-x64.msi"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api.raw("/dl/0123456789abcdef0123456789abcdef01234567")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (_, list) = api.get(&e("/deploy-packages"), &alice).await;
+    assert_eq!(list["packages"][0]["downloads"], 2, "{list}");
+
+    // Révocation : lien et jeton invalides, machines enrôlées conservées.
+    let pid = id(&pkg);
+    assert_eq!(
+        api.delete(&e(&format!("/deploy-packages/{pid}")), &bob)
+            .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.delete(&e(&format!("/deploy-packages/{pid}")), &alice)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(api.raw(&path).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        api.enroll(&token, &DeviceIdentity::generate()).await,
+        Enrollment::InvalidToken
+    );
+    assert_eq!(
+        api.get(&e("/devices"), &alice)
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

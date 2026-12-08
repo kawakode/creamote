@@ -122,6 +122,7 @@ pub async fn remove(
     // on les détache avant la cascade.
     for q in [
         "DELETE FROM devices WHERE entity_id = $1",
+        "DELETE FROM deploy_packages WHERE entity_id = $1",
         "DELETE FROM enrollment_tokens WHERE entity_id = $1",
         "UPDATE fleets SET parent_id = NULL WHERE entity_id = $1",
     ] {
@@ -454,6 +455,10 @@ pub async fn delete_fleet(
     if device.is_some() {
         return Err(ApiError::Conflict("le parc contient des machines".into()));
     }
+    sqlx::query("DELETE FROM deploy_packages WHERE fleet_id = $1")
+        .bind(&fid)
+        .execute(st.db.pool())
+        .await?;
     sqlx::query("DELETE FROM enrollment_tokens WHERE fleet_id = $1")
         .bind(&fid)
         .execute(st.db.pool())

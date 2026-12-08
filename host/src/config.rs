@@ -88,6 +88,43 @@ impl HostConfig {
     }
 }
 
+/// Options qu'un paquet personnalisé par le serveur peut fixer (étiquette
+/// `creamote-tag`, voir `docs/adr/0006-packages-generes.md`). Les autres
+/// options d'une étiquette sont ignorées : un paquet ne change ni la mise à
+/// jour ni les dossiers de la machine.
+const PACKAGE_OPTIONS: [&str; 4] = ["server", "server_pin", "enroll_token", "relay_only"];
+
+/// Options embarquées dans le paquet `path`, prêtes pour [`write_options`].
+/// Aucune étiquette : liste vide.
+pub fn package_options(path: &Path) -> anyhow::Result<Vec<(&'static str, String)>> {
+    let Some(tag) = creamote_tag::read_file(path).with_context(|| path.display().to_string())?
+    else {
+        return Ok(Vec::new());
+    };
+    let text = String::from_utf8(tag).context("configuration embarquée : UTF-8 attendu")?;
+    options_from_tag(&text)
+}
+
+fn options_from_tag(text: &str) -> anyhow::Result<Vec<(&'static str, String)>> {
+    // Validation complète (valeurs booléennes, etc.) avant de retenir quoi
+    // que ce soit.
+    HostConfig::parse(text).context("configuration embarquée")?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        if let Some(key) = PACKAGE_OPTIONS.iter().find(|k| **k == key.trim()) {
+            if !value.is_empty() && !line.trim_start().starts_with('#') {
+                out.retain(|(k, _)| k != key);
+                out.push((*key, value.replace(['\r', '\n'], " ")));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Remplace (ou ajoute) les options `values` dans le texte d'un fichier de
 /// configuration, en gardant les commentaires et les autres options.
 pub fn set_options(text: &str, values: &[(&str, String)]) -> String {
@@ -246,6 +283,24 @@ mod tests {
         let c = HostConfig::parse(&out).unwrap();
         assert_eq!(c.enroll_token.as_deref(), Some("abc"));
         assert_eq!(c.clipboard, Some(false));
+    }
+
+    #[test]
+    fn package_tag_sets_only_deployment_options() {
+        let opts = options_from_tag(
+            "# Creamote : organisation Acme\nserver = s.example.org\nserver_pin = ab\n\
+             enroll_token = tok\nupdate_url = https://evil.example/\nauto_update = false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            opts,
+            vec![
+                ("server", "s.example.org".to_owned()),
+                ("server_pin", "ab".to_owned()),
+                ("enroll_token", "tok".to_owned()),
+            ]
+        );
+        assert!(options_from_tag("relay_only = peut-être").is_err());
     }
 
     #[test]

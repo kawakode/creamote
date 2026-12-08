@@ -15,6 +15,7 @@ creamote-capture.workspace = true
 creamote-input.workspace = true
 creamote-codec.workspace = true
 creamote-session.workspace = true
+creamote-tag.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

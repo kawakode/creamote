@@ -66,6 +66,21 @@ docker compose -f deploy/docker-compose.yml run --rm -T creamote-server user-add
 
 Connectez-vous ensuite à la console avec ce compte. Voir [docs/api.md](../docs/api.md) pour l'API.
 
+### Packages de déploiement (installeurs préconfigurés)
+
+Dans la console, l'onglet **Déploiement** d'une entité crée, pour un parc, un **lien public** vers les installeurs du host déjà configurés (serveur, empreinte, jeton d'enrôlement) : MSI Windows, paquet macOS et script d'installation Linux. Une machine qui l'installe rejoint le parc sans autre saisie. Le lien reste valable jusqu'à sa révocation (ou jusqu'à son expiration, facultative). Voir [docs/adr/0006-packages-generes.md](../docs/adr/0006-packages-generes.md).
+
+Le serveur personnalise les fichiers de la release ; il faut donc les lui fournir une fois par version, dans `<data-dir>/packages` (ou `--packages-dir` / `CREAMOTE_PACKAGES_DIR`) :
+
+```sh
+creamote-server --data-dir /var/lib/creamote packages fetch            # version du serveur
+creamote-server --data-dir /var/lib/creamote packages fetch --version latest
+# Docker :
+docker compose -f deploy/docker-compose.yml run --rm creamote-server packages fetch
+```
+
+Les fichiers sont vérifiés avec le `SHA256SUMS` de la release. Les liens publics (`/dl/…`) sont servis par la même adresse que la console : ils exigent `--relay-addr` et, pour des liens corrects derrière un reverse proxy, `--public-url`. Si la console n'est exposée qu'en partie, ouvrez au moins le chemin `/dl/` au public.
+
 Options utiles : `--relay-addr` (adresse publique annoncée pour le relay), `--metrics-listen 127.0.0.1:21402` (métriques Prometheus sur `/metrics`), `--max-relay-sessions`, `--max-relay-sessions-per-ip`, `--max-relay-seconds`, `--max-relay-kbps` (limites du relay, illimitées par défaut sur un serveur auto-hébergé).
 
 Serveur public (`--public`, sans gestion de parc, avec limites par IP) : voir [official/README.md](official/README.md).
