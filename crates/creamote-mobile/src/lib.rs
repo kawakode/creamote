@@ -139,10 +139,9 @@ impl ServerConfig {
 
     pub(crate) async fn resolve(&self) -> Result<SocketAddr, MobileError> {
         let address = self.address.trim();
-        tokio::net::lookup_host(address)
+        creamote_net::resolve_server(address)
             .await
             .ok()
-            .and_then(|mut a| a.next())
             .ok_or_else(|| MobileError::network(format!("adresse introuvable : {address}")))
     }
 }

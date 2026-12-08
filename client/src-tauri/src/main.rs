@@ -174,11 +174,9 @@ async fn open(
         .trim()
         .parse()
         .map_err(|e| anyhow::anyhow!("empreinte du serveur invalide : {e}"))?;
-    let addr = tokio::net::lookup_host(args.server.trim())
+    let addr = creamote_net::resolve_server(&args.server)
         .await
-        .with_context(|| format!("adresse introuvable : {}", args.server))?
-        .next()
-        .with_context(|| format!("adresse introuvable : {}", args.server))?;
+        .with_context(|| format!("serveur {}", args.server))?;
     let ticket = match (&args.api_url, &args.api_token) {
         (Some(url), Some(token)) if !url.is_empty() && !token.is_empty() => {
             fetch_ticket(url, token, target, identity).await?

@@ -1,6 +1,6 @@
 # Déploiement du serveur
 
-Le serveur écoute en **UDP** (QUIC) sur le port 21400 par défaut. Au premier démarrage il génère un certificat dans son dossier de données et affiche son **empreinte** : c'est elle que les hosts et clients utilisent pour authentifier le serveur (`--server-pin`). Conservez le dossier de données, sinon l'empreinte change.
+Le serveur écoute en **UDP** (QUIC) sur le port 21400 par défaut. Hosts et clients s'y connectent directement : ce trafic ne passe pas par un reverse proxy HTTP (qui ne sert qu'à la console), ouvrez donc ce port UDP sur le pare-feu. Une adresse de serveur sans port (`relay.example.org`) désigne le port 21400. Au premier démarrage il génère un certificat dans son dossier de données et affiche son **empreinte** : c'est elle que les hosts et clients utilisent pour authentifier le serveur (`--server-pin`). Conservez le dossier de données, sinon l'empreinte change.
 
 ## Docker
 
@@ -52,7 +52,7 @@ admin.example.org {
 }
 ```
 
-Passez `--relay-addr <hôte>:21400` pour que la console affiche la bonne commande d'enrôlement des machines, et `--trust-forwarded-for` quand l'API est derrière le reverse proxy (la limitation des tentatives de connexion par adresse IP utilise alors `X-Forwarded-For`). Activez la double authentification sur les comptes d'administration depuis « Mon compte » dans la console : application d'authentification (TOTP) ou clés de sécurité WebAuthn (YubiKey, Windows Hello, Touch ID…). Les clés exigent `--public-url https://admin.example.org` : elles sont liées à ce domaine et ne fonctionnent que si la console est ouverte par cette adresse.
+Passez `--relay-addr <hôte>:21400` (ou `CREAMOTE_RELAY_ADDR`, avec un nom qui pointe directement sur le serveur et non sur le reverse proxy) pour que la console affiche la bonne commande d'enrôlement des machines, et `--trust-forwarded-for` quand l'API est derrière le reverse proxy (la limitation des tentatives de connexion par adresse IP utilise alors `X-Forwarded-For`). Activez la double authentification sur les comptes d'administration depuis « Mon compte » dans la console : application d'authentification (TOTP) ou clés de sécurité WebAuthn (YubiKey, Windows Hello, Touch ID…). Les clés exigent `--public-url https://admin.example.org` : elles sont liées à ce domaine et ne fonctionnent que si la console est ouverte par cette adresse.
 
 SSO d'entreprise (Keycloak, Entra ID, Google Workspace, Authentik…) : déclarez un client OIDC « confidentiel » avec l'URL de retour `https://admin.example.org/api/v1/auth/oidc/callback`, puis lancez le serveur avec `--public-url https://admin.example.org --oidc-issuer <URL de l'émetteur> --oidc-client-id <id> --oidc-name "Nom affiché"` et le secret dans `CREAMOTE_OIDC_CLIENT_SECRET`. Les comptes doivent exister dans Creamote avec la même adresse e-mail (voir [docs/api.md](../docs/api.md)).
 

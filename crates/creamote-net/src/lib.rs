@@ -34,6 +34,50 @@ pub const SERVER_NAME: &str = "creamote";
 /// Port par défaut du serveur (rendezvous et relay, UDP).
 pub const DEFAULT_PORT: u16 = 21_400;
 
+/// Ajoute [`DEFAULT_PORT`] à une adresse de serveur qui n'en donne pas
+/// (`relay.example.org`, `192.0.2.1`, `[2001:db8::1]`, `2001:db8::1`).
+pub fn with_default_port(address: &str) -> String {
+    let a = address.trim();
+    let has_port = match a.strip_prefix('[') {
+        Some(rest) => rest.contains("]:"),
+        // Plus d'un « : » sans crochets : IPv6 nue, sans port.
+        None => a.matches(':').count() == 1,
+    };
+    if has_port {
+        a.to_owned()
+    } else if a.contains(':') && !a.starts_with('[') {
+        format!("[{a}]:{DEFAULT_PORT}")
+    } else {
+        format!("{a}:{DEFAULT_PORT}")
+    }
+}
+
+/// Résout l'adresse UDP d'un serveur, port par défaut compris.
+pub async fn resolve_server(address: &str) -> std::io::Result<std::net::SocketAddr> {
+    let a = with_default_port(address);
+    tokio::net::lookup_host(&a).await?.next().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("adresse introuvable : {a}"),
+        )
+    })
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::with_default_port as d;
+
+    #[test]
+    fn default_port() {
+        assert_eq!(d("relay.example.org"), "relay.example.org:21400");
+        assert_eq!(d(" relay.example.org:9000 "), "relay.example.org:9000");
+        assert_eq!(d("192.0.2.1"), "192.0.2.1:21400");
+        assert_eq!(d("[2001:db8::1]"), "[2001:db8::1]:21400");
+        assert_eq!(d("[2001:db8::1]:9000"), "[2001:db8::1]:9000");
+        assert_eq!(d("2001:db8::1"), "[2001:db8::1]:21400");
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {
     #[error("entrée/sortie : {0}")]
