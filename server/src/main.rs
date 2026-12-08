@@ -20,7 +20,7 @@ struct Args {
     #[arg(long, default_value = "creamote-data")]
     data_dir: PathBuf,
     /// Adresse du relay annoncée aux pairs (par défaut : celle du serveur).
-    #[arg(long)]
+    #[arg(long, env = "CREAMOTE_RELAY_ADDR")]
     relay_addr: Option<String>,
     /// Mode serveur public : une session relay par IP, 10 min par session,
     /// pas de gestion de parc.
