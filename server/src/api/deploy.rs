@@ -264,15 +264,15 @@ struct PublicPackage {
 }
 
 /// Package encore valable désigné par le secret `link`.
-async fn find_public(st: &AppState, link: &str) -> Result<PublicPackage, Response> {
+async fn find_public(st: &AppState, link: &str) -> Result<PublicPackage, Box<Response>> {
     let not_found = || {
-        page(
+        Box::new(page(
             StatusCode::NOT_FOUND,
             "Lien invalide",
             &[p(
                 "Ce lien de téléchargement n'existe pas, a expiré ou a été révoqué.",
             )],
-        )
+        ))
     };
     if link.len() != 40 || !link.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(not_found());
@@ -296,11 +296,11 @@ async fn find_public(st: &AppState, link: &str) -> Result<PublicPackage, Respons
         Ok(None) => return Err(not_found()),
         Err(e) => {
             tracing::error!("package de déploiement : {e}");
-            return Err(page(
+            return Err(Box::new(page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Erreur",
                 &[p("Erreur interne du serveur.")],
-            ));
+            )));
         }
     };
     let entity_name: String = row.get("entity_name");
@@ -353,7 +353,7 @@ pub async fn public_page(
     }
     let pkg = match find_public(&st, &link).await {
         Ok(p) => p,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let files = match &st.packages_dir {
         Some(dir) => packages::list(dir).unwrap_or_default(),
@@ -418,7 +418,7 @@ pub async fn public_file(
     }
     let pkg = match find_public(&st, &link).await {
         Ok(p) => p,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let missing = || {
         page(
