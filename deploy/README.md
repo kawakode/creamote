@@ -1,6 +1,6 @@
 # Déploiement du serveur
 
-Le serveur écoute en **UDP** (QUIC) sur le port 21400 par défaut. Au premier démarrage il génère un certificat dans son dossier de données et affiche son **empreinte** : c'est elle que les hosts et clients utilisent pour authentifier le serveur (`--server-pin`). Conservez le dossier de données, sinon l'empreinte change.
+Le serveur écoute en **UDP** (QUIC) sur le port 21400 par défaut. Hosts et clients s'y connectent directement : ce trafic ne passe pas par un reverse proxy HTTP (qui ne sert qu'à la console), ouvrez donc ce port UDP sur le pare-feu. Une adresse de serveur sans port (`relay.example.org`) désigne le port 21400. Au premier démarrage il génère un certificat dans son dossier de données et affiche son **empreinte** : c'est elle que les hosts et clients utilisent pour authentifier le serveur (`--server-pin`). Conservez le dossier de données, sinon l'empreinte change.
 
 ## Docker
 

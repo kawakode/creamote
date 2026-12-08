@@ -411,10 +411,9 @@ async fn connect_and_serve(
         }
         (None, None) => return Ok(()),
     };
-    let addr = tokio::net::lookup_host(&server)
-        .await?
-        .next()
-        .with_context(|| format!("adresse introuvable : {server}"))?;
+    let addr = creamote_net::resolve_server(&server)
+        .await
+        .with_context(|| format!("serveur {server}"))?;
     let options = RegisterOptions {
         accept_direct: true,
         relay_only: settings.relay_only,

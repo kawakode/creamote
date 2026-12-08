@@ -181,10 +181,9 @@ async fn main() -> anyhow::Result<()> {
             display,
         } => {
             let target = DeviceId::parse(&target).context("ID invalide (9 chiffres attendus)")?;
-            let addr = tokio::net::lookup_host(&server)
-                .await?
-                .next()
-                .with_context(|| format!("adresse introuvable : {server}"))?;
+            let addr = creamote_net::resolve_server(&server)
+                .await
+                .with_context(|| format!("serveur {server}"))?;
 
             let ticket = match (&api_url, &api_token) {
                 (Some(url), Some(token)) => {
