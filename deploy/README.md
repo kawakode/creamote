@@ -72,7 +72,7 @@ Serveur public (`--public`, sans gestion de parc, avec limites par IP) : voir [o
 
 ## Host installé comme service
 
-Les paquets de chaque [release](https://github.com/kawakode/creamote/releases) installent le host comme service : MSI (Windows), `.pkg` (macOS), `.deb`/`.rpm` (Linux) ; voir [docs/release.md](../docs/release.md). Sans paquet, depuis le binaire (droits administrateur) :
+Les paquets de chaque [release](https://github.com/kawakode/creamote/releases) installent le host comme service : MSI (Windows), `.pkg` (macOS), `.deb`/`.rpm` (Linux) ; voir [docs/release.md](../docs/release.md). Sous macOS, le `.pkg` installe le binaire dans `/Library/Application Support/Creamote/creamote-host` et le relie à `/usr/local/bin/creamote-host` pour l'avoir dans le PATH. Sans paquet, depuis le binaire (droits administrateur) :
 
 ```sh
 creamote-host service install     # Windows : service CreamoteHost ; macOS : agent launchd ; Linux : service utilisateur systemd
