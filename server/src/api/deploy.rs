@@ -54,7 +54,7 @@ fn random_link() -> String {
     hex(&raw)
 }
 
-fn public_link(st: &AppState, link: &str) -> (String, Option<String>) {
+pub(super) fn public_link(st: &AppState, link: &str) -> (String, Option<String>) {
     let path = format!("/dl/{link}");
     let url = st
         .public_url
@@ -80,7 +80,9 @@ fn package_out(st: &AppState, r: &sqlx::any::AnyRow) -> PackageOut {
 
 fn available_files(st: &AppState) -> ApiResult<Vec<BaseFile>> {
     match &st.packages_dir {
-        Some(dir) => packages::list(dir).map_err(|e| ApiError::Internal(e.to_string())),
+        Some(dir) => packages::list(dir)
+            .map(|v| v.into_iter().filter(|f| f.kind.is_host()).collect())
+            .map_err(|e| ApiError::Internal(e.to_string())),
         None => Ok(Vec::new()),
     }
 }
@@ -320,7 +322,7 @@ async fn find_public(st: &AppState, link: &str) -> Result<PublicPackage, Box<Res
     })
 }
 
-fn rate_limited(st: &AppState, ip: Option<IpAddr>) -> Option<Response> {
+pub(super) fn rate_limited(st: &AppState, ip: Option<IpAddr>) -> Option<Response> {
     let ip = ip?;
     (!st.download_limiter.allow(crate::ratelimit::ip_key(ip))).then(|| {
         page(
@@ -339,6 +341,7 @@ fn os_label(kind: Kind) -> &'static str {
         Kind::Pkg => "macOS (Apple Silicon et Intel) : paquet d'installation",
         Kind::Deb => "Linux : paquet .deb",
         Kind::Rpm => "Linux : paquet .rpm",
+        Kind::QsWindows | Kind::QsLinux => "Quick Support",
     }
 }
 
@@ -441,7 +444,10 @@ pub async fn public_file(
             packages::linux_script(&base, name(Kind::Deb), name(Kind::Rpm), &pkg.deployment);
         (script.into_bytes(), "text/x-shellscript; charset=utf-8")
     } else {
-        let Some(base) = files.into_iter().find(|f| f.name == file) else {
+        let Some(base) = files
+            .into_iter()
+            .find(|f| f.name == file && f.kind.is_host())
+        else {
             return missing();
         };
         let deployment = pkg.deployment.clone();
@@ -458,6 +464,7 @@ pub async fn public_file(
                     Kind::Pkg => "application/octet-stream",
                     Kind::Deb => "application/vnd.debian.binary-package",
                     Kind::Rpm => "application/x-rpm",
+                    Kind::QsWindows | Kind::QsLinux => "application/octet-stream",
                 };
                 (g.bytes, ct)
             }
@@ -520,7 +527,7 @@ pub async fn public_file(
 }
 
 /// URL de base de la console : `--public-url`, sinon l'hôte de la requête.
-fn base_url(st: &AppState, headers: &HeaderMap) -> String {
+pub(super) fn base_url(st: &AppState, headers: &HeaderMap) -> String {
     if let Some(url) = &st.public_url {
         return url.trim_end_matches('/').to_owned();
     }
@@ -540,7 +547,7 @@ fn base_url(st: &AppState, headers: &HeaderMap) -> String {
     format!("{proto}://{host}")
 }
 
-fn esc(s: &str) -> String {
+pub(super) fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -555,7 +562,7 @@ fn esc(s: &str) -> String {
     out
 }
 
-fn p(text: &str) -> String {
+pub(super) fn p(text: &str) -> String {
     format!("<p>{}</p>", esc(text))
 }
 
@@ -563,7 +570,7 @@ const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 
     form-action 'none'; frame-ancestors 'none'";
 
 /// Page HTML autonome (sans script), `body` déjà échappé.
-fn page(status: StatusCode, title: &str, body: &[String]) -> Response {
+pub(super) fn page(status: StatusCode, title: &str, body: &[String]) -> Response {
     let html = format!(
         "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\

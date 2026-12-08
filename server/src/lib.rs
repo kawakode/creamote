@@ -26,6 +26,7 @@ pub mod oidc;
 pub mod packages;
 pub mod ratelimit;
 pub mod rbac;
+pub mod support;
 pub mod totp;
 pub mod webauthn;
 
@@ -38,11 +39,11 @@ use std::time::{Duration, Instant};
 
 use creamote_crypto::{DeviceId, DeviceIdentity, PublicIdentity};
 use creamote_net::tls::{ServerCert, ServerPin};
-use creamote_net::{EnrollStatus, RegisterStatus, RejectReason, frame, ident};
+use creamote_net::{EnrollStatus, RegisterStatus, RejectReason, SupportStatus, frame, ident};
 use creamote_proto::rendezvous::v1::{
     ConnectAnswer, ConnectOffer, ConnectRejected, ConnectRequest, EnrollRequest, EnrollResponse,
     RegisterPeer, RegisterPeerResponse, RelayGrant, RelayJoin, RendezvousMessage, ServerPolicy,
-    rendezvous_message::Kind,
+    SupportRequest, SupportResponse, rendezvous_message::Kind,
 };
 use quinn::{RecvStream, SendStream};
 use rand_core::{OsRng, RngCore};
@@ -223,6 +224,7 @@ impl Server {
             relays: Mutex::default(),
             ip_sessions: IpCounts::default(),
             next_conn: AtomicU64::new(1),
+            support: support::Registry::default(),
         });
 
         let api = match (config.api_listen, &db, ticket_key) {
@@ -260,6 +262,7 @@ impl Server {
                         },
                         webauthn: rp.map(|rp| Arc::new(webauthn::WebAuthn::new(rp))),
                         public_url: config.public_url.clone(),
+                        support: state.support.clone(),
                         packages_dir: config
                             .packages_dir
                             .clone()
@@ -414,6 +417,8 @@ struct State {
     registrations: ratelimit::WindowLimiter,
     requests: ratelimit::WindowLimiter,
     metrics: Metrics,
+    /// Sessions Quick Support en cours (partagées avec l'API).
+    support: support::Registry,
 }
 
 impl State {
@@ -569,11 +574,18 @@ async fn control_stream(
                 let r = handle_enroll(&state, &identity, platform, req).await;
                 let _ = tx.send(msg(Kind::EnrollResponse(r))).await;
             }
+            Some(Kind::SupportRequest(req)) => {
+                let r = handle_support(&state, &identity, platform, conn_id, req).await;
+                let _ = tx.send(msg(Kind::SupportResponse(r))).await;
+            }
             _ => tracing::debug!(%device_id, "message inattendu ignoré"),
         }
     }
 
     writer.abort();
+    if let Some(s) = state.support.remove(identity.signing_key(), conn_id) {
+        tracing::info!(%device_id, entity = %s.entity_id, "Quick Support terminé");
+    }
     let mut peers = state.peers.lock().expect("verrou sain");
     if peers.get(&device_id).is_some_and(|p| p.conn_id == conn_id) {
         peers.remove(&device_id);
@@ -679,6 +691,74 @@ async fn handle_enroll(
             tracing::error!("enrôlement : {e}");
             reply(EnrollStatus::Unavailable)
         }
+    }
+}
+
+async fn handle_support(
+    state: &State,
+    identity: &PublicIdentity,
+    platform: &str,
+    conn_id: u64,
+    req: SupportRequest,
+) -> SupportResponse {
+    let reply = |status: SupportStatus| SupportResponse {
+        status: status as i32,
+        ..Default::default()
+    };
+    let (Some(db), Some(key)) = (&state.db, &state.ticket_key) else {
+        return reply(SupportStatus::Unavailable);
+    };
+    let package = match db.support_package(req.code.trim()).await {
+        Ok(Some(p)) => p,
+        Ok(None) => return reply(SupportStatus::InvalidCode),
+        Err(e) => {
+            tracing::error!("Quick Support : {e}");
+            return reply(SupportStatus::Unavailable);
+        }
+    };
+    let clean = |s: &str| -> String {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    };
+    let session = support::SupportSession::new(
+        *identity.signing_key(),
+        package.entity_id.clone(),
+        package.fleet_id,
+        package.id.clone(),
+        package.name,
+        clean(&req.name),
+        clean(&req.user),
+        platform.to_owned(),
+        db::now(),
+        conn_id,
+    );
+    let detail = serde_json::json!({
+        "device_id": session.device_id,
+        "name": session.name,
+        "user": session.user,
+    });
+    tracing::info!(device_id = %session.device_id, entity = %package.entity_id, "Quick Support ouvert");
+    state.support.insert(session);
+    if let Err(e) = db
+        .audit(
+            Some(&package.entity_id),
+            None,
+            "support_session.start",
+            &package.id,
+            detail,
+        )
+        .await
+    {
+        tracing::warn!("audit impossible : {e}");
+    }
+    SupportResponse {
+        status: SupportStatus::Ok as i32,
+        entity_name: package.entity_name,
+        ticket_public_key: key.public().signing_key().to_vec(),
     }
 }
 

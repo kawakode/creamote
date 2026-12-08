@@ -424,6 +424,65 @@ pub struct TicketRequest {
     viewer_key: String,
 }
 
+/// Ticket pour un Quick Support en cours : permissions de l'utilisateur sur
+/// le parc de son package (le Quick Support demande toujours le
+/// consentement de l'utilisateur présent).
+async fn support_ticket(
+    st: &AppState,
+    user: &CurrentUser,
+    id: DeviceId,
+    viewer: [u8; 32],
+) -> ApiResult<Json<serde_json::Value>> {
+    let mut found = None;
+    for s in st.support.find(id) {
+        let Ok(access) = st.access(user, &s.entity_id).await else {
+            continue;
+        };
+        let p = access.on(Target::Fleet(&s.fleet_id));
+        if p != Permissions::NONE {
+            found = Some((s, p));
+            break;
+        }
+    }
+    let (s, perms) = found.ok_or(ApiError::NotFound)?;
+    if !perms.intersects(Permissions::SESSION) {
+        return Err(ApiError::Forbidden);
+    }
+    let issued_at = now();
+    let expires_at = issued_at + TICKET_TTL_SECS;
+    let t = SessionTicket {
+        version: TICKET_VERSION,
+        host_signing_key: s.signing_key.to_vec(),
+        viewer_signing_key: viewer.to_vec(),
+        user_id: user.id.clone(),
+        user_email: user.email.clone(),
+        permissions: perms.bits(),
+        issued_at,
+        expires_at,
+        entity_id: s.entity_id.clone(),
+    };
+    let signed = ticket::sign(&st.ticket_key, &t);
+    st.audit(
+        Some(&s.entity_id),
+        user,
+        "ticket.issue",
+        &s.package_id,
+        json!({
+            "viewer_key": hex(&viewer),
+            "permissions": perms,
+            "quick_support": s.device_id,
+            "name": s.name,
+        }),
+    )
+    .await?;
+    Ok(Json(json!({
+        "ticket": hex(&signed),
+        "device_id": s.device_id,
+        "permissions": perms,
+        "expires_at": expires_at,
+    })))
+}
+
 /// Émet un ticket de session signé : le host enrôlé ne l'accepte que de
 /// l'appareil `viewer_key`, avant expiration.
 pub async fn issue_ticket(
@@ -455,7 +514,9 @@ pub async fn issue_ticket(
             break;
         }
     }
-    let (d, perms) = found.ok_or(ApiError::NotFound)?;
+    let Some((d, perms)) = found else {
+        return support_ticket(&st, &user, id, viewer).await;
+    };
     if !perms.intersects(Permissions::SESSION) {
         return Err(ApiError::Forbidden);
     }

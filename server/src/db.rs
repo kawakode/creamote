@@ -184,6 +184,16 @@ impl Db {
     }
 }
 
+/// Package Quick Support valable (voir [`Db::support_package`]).
+#[derive(Debug, Clone)]
+pub struct SupportPackage {
+    pub id: String,
+    pub entity_id: String,
+    pub fleet_id: String,
+    pub name: String,
+    pub entity_name: String,
+}
+
 /// Résultat d'une demande d'enrôlement.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Enrollment {
@@ -265,6 +275,29 @@ impl Db {
             entity_name: row.get("entity_name"),
             fleet_name: row.get("fleet_name"),
         })
+    }
+
+    /// Package Quick Support encore valable de code `code`.
+    pub async fn support_package(&self, code: &str) -> sqlx::Result<Option<SupportPackage>> {
+        if code.len() != 40 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let row = sqlx::query(
+            "SELECT p.id, p.entity_id, p.fleet_id, p.name, e.name AS entity_name \
+             FROM support_packages p JOIN entities e ON e.id = p.entity_id \
+             WHERE p.code = $1 AND (p.expires_at IS NULL OR p.expires_at > $2)",
+        )
+        .bind(code)
+        .bind(now())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| SupportPackage {
+            id: r.get("id"),
+            entity_id: r.get("entity_id"),
+            fleet_id: r.get("fleet_id"),
+            name: r.get("name"),
+            entity_name: r.get("entity_name"),
+        }))
     }
 
     /// Note la dernière présence d'une machine enrôlée.

@@ -25,10 +25,33 @@ pub enum Kind {
     Deb,
     /// Paquet RPM du host (servi tel quel au script Linux).
     Rpm,
+    /// Quick Support Windows (x64) : `creamote-qs-<v>-windows-x64.exe`.
+    QsWindows,
+    /// Quick Support Linux (x86_64) : `creamote-qs-<v>-linux-x86_64`.
+    QsLinux,
 }
 
 impl Kind {
+    /// Installeur du host (package de déploiement).
+    pub fn is_host(self) -> bool {
+        matches!(self, Kind::Msi | Kind::Pkg | Kind::Deb | Kind::Rpm)
+    }
+
+    /// Exécutable Quick Support.
+    pub fn is_quick_support(self) -> bool {
+        matches!(self, Kind::QsWindows | Kind::QsLinux)
+    }
+
     fn of(name: &str) -> Option<Self> {
+        if name.starts_with("creamote-qs-") {
+            return if name.ends_with("-windows-x64.exe") {
+                Some(Kind::QsWindows)
+            } else if name.ends_with("-linux-x86_64") {
+                Some(Kind::QsLinux)
+            } else {
+                None
+            };
+        }
         if !name.starts_with("creamote-host") {
             return None;
         }
@@ -234,7 +257,45 @@ pub fn generate(file: &BaseFile, deployment: &Deployment) -> anyhow::Result<Gene
             bytes: data,
             signature_removed: false,
         }),
+        Kind::QsWindows | Kind::QsLinux => {
+            anyhow::bail!("un Quick Support se génère avec support_binary")
+        }
     }
+}
+
+/// Configuration embarquée dans un Quick Support.
+#[derive(Debug, Clone)]
+pub struct Support {
+    pub server: String,
+    pub server_pin: String,
+    pub code: String,
+    /// Nom de l'organisation, affiché par le Quick Support.
+    pub org: String,
+}
+
+impl Support {
+    pub fn host_conf(&self) -> String {
+        format!(
+            "# Creamote Quick Support\nserver = {}\nserver_pin = {}\nsupport_code = {}\norg = {}\n",
+            one_line(&self.server),
+            one_line(&self.server_pin),
+            one_line(&self.code),
+            one_line(&self.org),
+        )
+    }
+}
+
+/// Exécutable Quick Support étiqueté pour `support` (un `.exe` signé le
+/// reste : l'étiquette va dans sa table des certificats).
+pub fn support_binary(file: &BaseFile, support: &Support) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(
+        file.kind.is_quick_support(),
+        "{} n'est pas un Quick Support",
+        file.name
+    );
+    let mut data = std::fs::read(&file.path)?;
+    creamote_tag::embed(&mut data, support.host_conf().as_bytes())?;
+    Ok(data)
 }
 
 /// Fixe des propriétés par défaut d'un MSI (table `Property`).
@@ -337,6 +398,9 @@ mod tests {
             "creamote-host_0.1.10_amd64.deb",
             "creamote-host-0.1.10-1.x86_64.rpm",
             "creamote-host_0.1.10_arm64.deb",
+            "creamote-qs-0.1.10-windows-x64.exe",
+            "creamote-qs-0.1.10-linux-x86_64",
+            "creamote-qs-0.1.10-linux-x86_64.sig",
             "creamote-cli-0.1.10-windows-x64.zip",
             "SHA256SUMS",
         ] {
@@ -351,6 +415,8 @@ mod tests {
                 "creamote-host-0.1.10-macos.pkg",
                 "creamote-host_0.1.10_amd64.deb",
                 "creamote-host-0.1.10-1.x86_64.rpm",
+                "creamote-qs-0.1.10-windows-x64.exe",
+                "creamote-qs-0.1.10-linux-x86_64",
             ]
         );
         assert!(files.iter().all(|f| f.version == "0.1.10"));

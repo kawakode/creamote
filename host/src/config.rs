@@ -43,6 +43,10 @@ pub struct HostConfig {
     /// Clé publique de mise à jour (format minisign ou Tauri), à la place de
     /// celle du projet (version recompilée par l'organisation).
     pub update_pubkey: Option<String>,
+    /// Quick Support : code du package (étiquette de l'exécutable).
+    pub support_code: Option<String>,
+    /// Quick Support : nom de l'organisation, affiché.
+    pub org: Option<String>,
 }
 
 impl HostConfig {
@@ -79,6 +83,8 @@ impl HostConfig {
                 "auto_update" => c.auto_update = flag()?,
                 "update_url" => c.update_url = text(),
                 "update_pubkey" => c.update_pubkey = text(),
+                "support_code" => c.support_code = text(),
+                "org" => c.org = text(),
                 other => tracing::warn!("option inconnue ignorée : {other}"),
             }
         }

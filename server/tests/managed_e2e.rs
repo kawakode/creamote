@@ -11,7 +11,7 @@ use creamote_net::rendezvous::{Event, RendezvousClient};
 use creamote_net::secure::SecureChannel;
 use creamote_net::ticket::{self, Decision, Enrollment};
 use creamote_net::tls::ServerPin;
-use creamote_net::{EnrollStatus, NetError, RejectReason, ident};
+use creamote_net::{EnrollStatus, NetError, RejectReason, SupportStatus, ident};
 use creamote_server::{Config, Policy, Server};
 use serde_json::{Value, json};
 
@@ -298,4 +298,103 @@ async fn enrollment_unavailable_without_fleet_management() {
         err,
         NetError::Enrollment(EnrollStatus::Unavailable)
     ));
+}
+
+#[tokio::test]
+async fn quick_support_joins_the_organization_while_connected() {
+    let env = Env::start().await;
+    let (_, root) = env.user("root@example.org", true).await;
+    let (_, alice) = env.user("alice@example.org", false).await;
+    let (_, mallory) = env.user("mallory@example.org", false).await;
+    let (_, e) = env
+        .call(
+            "/entities",
+            Some(&root),
+            Some(json!({ "name": "ACME", "owner_email": "alice@example.org" })),
+        )
+        .await;
+    let eid = e["id"].as_str().unwrap().to_owned();
+    let (_, f) = env
+        .call(
+            &format!("/entities/{eid}/fleets"),
+            Some(&alice),
+            Some(json!({ "name": "Clients" })),
+        )
+        .await;
+    let fleet = f["id"].as_str().unwrap().to_owned();
+    // Package créé directement en base (l'API exige --relay-addr, testé
+    // dans fleet_api).
+    let code = "ab".repeat(20);
+    sqlx::query(
+        "INSERT INTO support_packages (id, entity_id, fleet_id, name, code, created_at, downloads) \
+         VALUES ('qs1', $1, $2, 'Assistance', $3, 0, 0)",
+    )
+    .bind(&eid)
+    .bind(&fleet)
+    .bind(&code)
+    .execute(env.server.db().unwrap().pool())
+    .await
+    .unwrap();
+
+    let qs = Arc::new(DeviceIdentity::generate());
+    let mut rv = RendezvousClient::register(env.addr, env.pin, &qs)
+        .await
+        .unwrap();
+    // Code inconnu : refusé.
+    let err = rv
+        .support(&"cd".repeat(20), "PC", "jean")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, NetError::Support(SupportStatus::InvalidCode)),
+        "{err}"
+    );
+    let r = rv.support(&code, "PC-Jean", "jean").await.unwrap();
+    assert_eq!(r.entity_name, "ACME");
+
+    // Visible dans la console de l'organisation, ticket pour ses membres.
+    let (s, list) = env
+        .call(
+            &format!("/entities/{eid}/support-sessions"),
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{list}");
+    assert_eq!(list[0]["device_id"], qs.device_id().to_string());
+    assert_eq!(list[0]["name"], "PC-Jean");
+    assert_eq!(list[0]["user"], "jean");
+    let viewer = DeviceIdentity::generate();
+    let (s, signed) = env.ticket(&alice, qs.device_id(), &viewer).await;
+    assert_eq!(s, 200);
+    let key: [u8; 32] = r.ticket_public_key.as_slice().try_into().unwrap();
+    let t = ticket::verify(
+        &signed,
+        &key,
+        qs.public(),
+        viewer.public(),
+        ticket::unix_now(),
+    )
+    .unwrap();
+    assert_eq!(t.user_email, "alice@example.org");
+    // Hors de l'organisation : rien.
+    assert_eq!(env.ticket(&mallory, qs.device_id(), &viewer).await.0, 404);
+
+    // Déconnecté : la session disparaît.
+    drop(rv);
+    for _ in 0..50 {
+        let (_, list) = env
+            .call(
+                &format!("/entities/{eid}/support-sessions"),
+                Some(&alice),
+                None,
+            )
+            .await;
+        if list == json!([]) {
+            assert_eq!(env.ticket(&alice, qs.device_id(), &viewer).await.0, 404);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("la session Quick Support est restée listée");
 }

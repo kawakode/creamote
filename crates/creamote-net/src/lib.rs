@@ -26,6 +26,7 @@ pub mod tls;
 pub use creamote_proto::rendezvous::v1::connect_rejected::Reason as RejectReason;
 pub use creamote_proto::rendezvous::v1::enroll_response::Status as EnrollStatus;
 pub use creamote_proto::rendezvous::v1::register_peer_response::Status as RegisterStatus;
+pub use creamote_proto::rendezvous::v1::support_response::Status as SupportStatus;
 
 /// Nom de serveur TLS utilisé par tous les pairs (le certificat est épinglé,
 /// le nom n'a donc pas de rôle de sécurité).
@@ -96,6 +97,8 @@ pub enum NetError {
     Registration(RegisterStatus),
     #[error("enrôlement refusé : {0:?}")]
     Enrollment(EnrollStatus),
+    #[error("Quick Support refusé par le serveur : {0:?}")]
+    Support(SupportStatus),
     #[error("session refusée : {0:?}")]
     Rejected(RejectReason),
     #[error("protocole : {0}")]

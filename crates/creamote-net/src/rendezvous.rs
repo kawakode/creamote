@@ -10,8 +10,8 @@ use std::net::SocketAddr;
 use creamote_crypto::{DeviceId, DeviceIdentity};
 use creamote_proto::common::v1::Platform;
 use creamote_proto::rendezvous::v1::{
-    ConnectAnswer, ConnectRequest, EnrollRequest, RegisterPeer, RendezvousMessage,
-    rendezvous_message::Kind,
+    ConnectAnswer, ConnectRequest, EnrollRequest, RegisterPeer, RendezvousMessage, SupportRequest,
+    SupportResponse, rendezvous_message::Kind,
 };
 pub use creamote_proto::rendezvous::v1::{
     ConnectOffer, ConnectRejected, EnrollResponse, RegisterPeerResponse, RelayGrant,
@@ -20,7 +20,9 @@ use rand_core::{OsRng, RngCore};
 
 pub use crate::p2p::Connector;
 use crate::tls::ServerPin;
-use crate::{EnrollStatus, NetError, RegisterStatus, RejectReason, Result, frame, ident};
+use crate::{
+    EnrollStatus, NetError, RegisterStatus, RejectReason, Result, SupportStatus, frame, ident,
+};
 
 /// Événement reçu du serveur.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,6 +207,33 @@ impl RendezvousClient {
                 return match r.status() {
                     EnrollStatus::Ok => Ok(r),
                     other => Err(NetError::Enrollment(other)),
+                };
+            }
+        }
+    }
+
+    /// Ouvre un Quick Support pour l'organisation du package `code` : le
+    /// serveur rend la clé des tickets de session (à exiger des viewers).
+    pub async fn support(&mut self, code: &str, name: &str, user: &str) -> Result<SupportResponse> {
+        frame::write_msg(
+            &mut self.send,
+            &RendezvousMessage {
+                kind: Some(Kind::SupportRequest(SupportRequest {
+                    code: code.to_owned(),
+                    name: name.to_owned(),
+                    user: user.to_owned(),
+                })),
+            },
+        )
+        .await?;
+        loop {
+            let msg: RendezvousMessage = frame::read_msg(&mut self.recv)
+                .await?
+                .ok_or(NetError::Closed)?;
+            if let Some(Kind::SupportResponse(r)) = msg.kind {
+                return match r.status() {
+                    SupportStatus::Ok => Ok(r),
+                    other => Err(NetError::Support(other)),
                 };
             }
         }
