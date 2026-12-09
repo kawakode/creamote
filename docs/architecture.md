@@ -36,6 +36,23 @@ Crate `creamote-transfer`, dans le canal Noise, avec les numéros 20 à 39 de `S
 - **Presse-papier** : texte, HTML et image (PNG), 16 Mio par format, découpés en morceaux de 48 Kio. Accès natif via `arboard` (Win32, NSPasteboard, sélections X11, data-control Wayland) ; détection des copies par `GetClipboardSequenceNumber` sous Windows, par relecture toutes les 500 ms ailleurs. Le contenu présent à l'ouverture de la session n'est pas envoyé, et une copie reçue n'est jamais renvoyée.
 - **Fichiers** : dans les deux sens, un fichier par proposition (`FileOffer`), dossiers décomposés en chemins relatifs. Acceptation automatique, à la demande ou refus. Fenêtre de 4 Mio contrôlée par accusés de réception, empreinte BLAKE3 vérifiée avant de renommer `*.creamote-part`. Chemins reçus validés pour toutes les plateformes (ni absolu, ni `..`, ni nom réservé Windows), aucun fichier existant écrasé, date de modification conservée.
 
+## Terminal et explorateur de fichiers
+
+Fonctions du host offertes en plus de l'écran, numéros 40 à 59 de `SessionMessage`, permissions `terminal` et `file_explorer` ([ADR 0007](adr/0007-connexion-console.md)). Une session peut ne demander que l'une d'elles ; le host ne touche alors pas aux écrans.
+
+- **Terminal** (`creamote-session::terminal`) : pseudo-terminal natif (PTY Unix, ConPTY Windows, crate `portable-pty`), shell de connexion de l'utilisateur (PowerShell sous Windows), `TERM=xterm-256color`. Les octets circulent tels quels dans `TerminalData` ; `TerminalClose` porte le code de sortie, envoyé une fois toute la sortie lue. Huit terminaux au plus par session, tués à la fin de la session.
+- **Explorateur** (`creamote-session::explorer`) : requêtes `FsRequest` (lister, lire, écrire, créer un dossier, renommer, supprimer) et réponses `FsResponse`, chemins absolus du host. Lectures et écritures par morceaux de 60 000 octets, le viewer gardant plusieurs requêtes en vol ; une grande liste est découpée en réponses `partial`. Racines : lecteurs sous Windows, `/` et le dossier personnel ailleurs. Pas d'écrasement sans `overwrite`.
+- **Réglages du host** : `--no-terminal`, `--no-file-explorer`, ou `terminal = false`, `file_explorer = false` dans `host.conf`.
+
+## Connexion depuis la console web
+
+Le navigateur n'a pas QUIC : il mène pourtant la session de bout en bout ([ADR 0007](adr/0007-connexion-console.md)).
+
+1. La console charge le viewer WebAssembly (`crates/creamote-web`, compilé par `server/build.rs`) et génère une identité éphémère.
+2. `POST /api/v1/entities/{eid}/devices/{did}/sessions` (`mode` : `terminal`, `files` ou `desktop`) : le serveur vérifie les droits, signe un ticket limité au mode pour cette identité et transmet l'offre au host, qui la juge comme celle d'un viewer natif. Réponse : session et jeton relay.
+3. La console ouvre `GET /api/v1/relay` (WebSocket), présente le jeton ; le serveur branche la WebSocket sur le relay.
+4. Handshake Noise entre le module WebAssembly et le host, puis `Hello` du mode. Terminal : xterm.js ; fichiers : explorateur de la console ; bureau : WebCodecs et entrées HID.
+
 ## Débit adaptatif et multi-écrans (M3)
 
 - **Débit** (`creamote-session::rate`) : le host date chaque image envoyée et son accusé ; la file d'attente réseau est estimée par l'écart entre ce délai et le plus faible délai récent. Au-delà de 80 ms le débit de l'encodeur baisse de 25 % (au plus une fois par seconde, plancher 300 kbit/s) ; après 3 s sans file et si l'encodeur produit, il remonte de 10 % jusqu'au débit initial. Un écran statique ne fait donc pas monter le débit, et une latence constante (liaison lointaine) n'est pas prise pour de la congestion. Chaque changement est annoncé par un nouveau `VideoConfig`.
@@ -103,3 +120,4 @@ Décisions : [ADR 0002](adr/0002-medias.md).
 | M4 | Comptes, carnet d'adresses, entités, parcs, RBAC, groupes, tickets signés, audit, console web d'administration |
 | M5 | App Android native (Kotlin + cœur Rust via JNI) : client, host via MediaProjection + AccessibilityService, et API constructeur (Samsung Knox, etc.) quand elles sont disponibles |
 | M6 | Mode public du serveur officiel, installeurs signés, mise à jour auto, déploiement de masse |
+| — | Connexion depuis la console web : terminal, explorateur de fichiers, bureau à distance |

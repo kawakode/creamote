@@ -70,7 +70,7 @@ impl std::fmt::Display for Error {
 
 enum Phase {
     Start,
-    Handshake(Initiator<'static>),
+    Handshake(Box<Initiator<'static>>),
     Open(SecureSession),
     Closed,
 }
@@ -142,7 +142,7 @@ impl Viewer {
         }
         let (init, msg1) =
             Initiator::start_detached(&self.identity).map_err(|e| Error::Crypto(e.to_string()))?;
-        self.phase = Phase::Handshake(init);
+        self.phase = Phase::Handshake(Box::new(init));
         let mut out = Output::default();
         frame(&mut out.send, &msg1);
         Ok(out)

@@ -134,12 +134,12 @@ Garde-fou : une opération qui laisserait l'entité sans personne disposant de `
 
 ## Permissions et rôles intégrés
 
-`view_screen`, `control`, `clipboard`, `file_transfer`, `unattended` (connexion sans consentement), `manage_devices`, `manage_access`, `view_audit`.
+`view_screen`, `control`, `clipboard`, `file_transfer`, `unattended` (connexion sans consentement), `manage_devices`, `manage_access`, `view_audit`, `terminal` (terminal distant), `file_explorer` (parcourir et modifier les fichiers de la machine).
 
 | Rôle | Permissions |
 | --- | --- |
 | `owner` | toutes |
-| `fleet-admin` | view_screen, control, clipboard, file_transfer, unattended, manage_devices |
+| `fleet-admin` | view_screen, control, clipboard, file_transfer, unattended, manage_devices, terminal, file_explorer |
 | `technician` | view_screen, control, clipboard, file_transfer |
 | `observer` | view_screen |
 
@@ -163,7 +163,7 @@ ticket :
 
 | Méthode | Chemin | Permission |
 | --- | --- | --- |
-| POST | `/tickets` (`{ device_id: "012 345 678", viewer_key: "<clé Ed25519 hex>" }`) → `{ ticket, permissions, expires_at }` | `view_screen` sur la machine |
+| POST | `/tickets` (`{ device_id: "012 345 678", viewer_key: "<clé Ed25519 hex>" }`) → `{ ticket, permissions, expires_at }` | `view_screen`, `terminal` ou `file_explorer` sur la machine |
 
 Le ticket (protobuf `creamote.ticket.v1.SignedTicket`, en hexadécimal) est
 signé par la clé de tickets du serveur (`ticket-signing.key` dans le dossier de
@@ -173,11 +173,30 @@ client le joint à sa demande de connexion ; le host enrôlé le vérifie et
 vérifie que la clé authentifiée par Noise est bien celle du ticket. Un ticket
 volé est donc inutilisable depuis un autre appareil.
 
-Un host enrôlé exige un ticket accordant au moins `view_screen`. Avec
+Un host enrôlé exige un ticket accordant au moins `view_screen`, `terminal` ou
+`file_explorer`. Avec
 `unattended`, la session s'ouvre sans intervention ; sans `unattended`,
 l'utilisateur présent doit l'accepter (contrôle, vue seule ou refus) dans les
 30 secondes. Un host non enrôlé accepte les demandes sans ticket, toujours
 soumises au consentement de l'utilisateur présent.
+
+**Sessions depuis la console.** La console web ouvre elle-même une session
+chiffrée de bout en bout ([ADR 0007](adr/0007-connexion-console.md)) :
+
+| Méthode | Chemin | Permission |
+| --- | --- | --- |
+| POST | `/entities/{eid}/devices/{did}/sessions` (`{ mode, viewer: { signing_key, noise_static_key, binding } }`) → `{ session_id, relay_token, expires_in, device_id, name, platform, permissions }` | `terminal` (`mode: "terminal"`), `file_explorer` (`"files"`) ou `view_screen` (`"desktop"`) sur la machine |
+| GET | `/relay` (WebSocket) | jeton relay de la réponse précédente |
+
+`viewer` est l'identité éphémère du navigateur (clés en hexadécimal, `binding`
+= signature Ed25519 de la clé Noise). Le ticket émis ne porte que les
+permissions du mode (`terminal` ; `file_explorer` ; `view_screen`, `control`,
+`clipboard`, `file_transfer`), plus `unattended` si l'utilisateur l'a. La
+machine doit être en ligne (409 sinon, ou si elle refuse l'offre). Sur la
+WebSocket, le premier message binaire porte l'identifiant de session (16
+octets) puis le jeton (32 octets) ; les suivants transportent les messages
+Noise, préfixés de leur longueur (u32 gros-boutiste), comme sur le relay QUIC.
+Chaque ouverture est consignée (`session.open`, avec le mode).
 
 Avec la CLI :
 
