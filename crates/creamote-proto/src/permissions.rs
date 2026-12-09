@@ -24,11 +24,19 @@ impl Permissions {
     pub const MANAGE_ACCESS: Self = Self(1 << 6);
     /// Consulter le journal d'audit.
     pub const VIEW_AUDIT: Self = Self(1 << 7);
+    /// Terminal distant (shell du host).
+    pub const TERMINAL: Self = Self(1 << 8);
+    /// Explorateur de fichiers : parcourir, lire et modifier les fichiers du
+    /// host.
+    pub const FILE_EXPLORER: Self = Self(1 << 9);
 
     pub const NONE: Self = Self(0);
-    pub const ALL: Self = Self((1 << 8) - 1);
+    pub const ALL: Self = Self((1 << 10) - 1);
+    /// Permissions dont une seule suffit à ouvrir une session : écran,
+    /// terminal ou explorateur de fichiers.
+    pub const SESSION: Self = Self::VIEW.union(Self::TERMINAL).union(Self::FILE_EXPLORER);
 
-    const NAMES: [(&'static str, Self); 8] = [
+    const NAMES: [(&'static str, Self); 10] = [
         ("view_screen", Self::VIEW),
         ("control", Self::CONTROL),
         ("clipboard", Self::CLIPBOARD),
@@ -37,6 +45,8 @@ impl Permissions {
         ("manage_devices", Self::MANAGE_DEVICES),
         ("manage_access", Self::MANAGE_ACCESS),
         ("view_audit", Self::VIEW_AUDIT),
+        ("terminal", Self::TERMINAL),
+        ("file_explorer", Self::FILE_EXPLORER),
     ];
 
     pub const fn bits(self) -> u64 {
@@ -54,6 +64,15 @@ impl Permissions {
 
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    /// Au moins une permission en commun.
+    pub const fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
     }
 
     pub fn names(self) -> Vec<&'static str> {

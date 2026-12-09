@@ -258,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
                     },
                     events: Some(transfer_tx),
                 }),
+                ..Default::default()
             };
             let (tx, rx) = chan.split();
             let (handle, mut events) = viewer::start_with(

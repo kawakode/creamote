@@ -103,9 +103,10 @@ pub fn verify(
     Ok(t)
 }
 
-/// Permissions qu'un ticket doit accorder pour une session sans surveillance
+/// Permission qu'un ticket doit accorder, en plus d'au moins une
+/// permission de [`Permissions::SESSION`], pour une session sans surveillance
 /// (aucun utilisateur présent pour consentir).
-pub const UNATTENDED_REQUIRED: Permissions = Permissions::VIEW.union(Permissions::UNATTENDED);
+pub const UNATTENDED_REQUIRED: Permissions = Permissions::UNATTENDED;
 
 /// Décision du host sur une offre entrante.
 #[derive(Debug)]
@@ -134,12 +135,13 @@ pub fn decide(
     match verify(ticket, &e.ticket_key, host, requester, now) {
         Ok(t) => {
             let p = Permissions::from_bits_truncate(t.permissions);
-            if p.contains(UNATTENDED_REQUIRED) {
-                Decision::Accept(t)
-            } else if p.contains(Permissions::VIEW) {
-                Decision::AcceptWithConsent(t)
-            } else {
+            if !p.intersects(Permissions::SESSION) {
+                // Ni écran, ni terminal, ni fichiers : rien à ouvrir.
                 Decision::Decline(TicketError::Insufficient(Permissions::VIEW))
+            } else if p.contains(UNATTENDED_REQUIRED) {
+                Decision::Accept(t)
+            } else {
+                Decision::AcceptWithConsent(t)
             }
         }
         Err(e) => Decision::Decline(e),
@@ -348,6 +350,23 @@ mod tests {
             1000,
         );
         assert!(matches!(d, Decision::Decline(TicketError::Insufficient(_))));
+        // Terminal seul, sans surveillance : pas besoin de voir l'écran.
+        let d = decide(
+            Some(&e),
+            &ticket(&s, Permissions::TERMINAL | Permissions::UNATTENDED, 1000),
+            s.host.public(),
+            s.viewer.public(),
+            1000,
+        );
+        assert!(matches!(d, Decision::Accept(_)));
+        let d = decide(
+            Some(&e),
+            &ticket(&s, Permissions::FILE_EXPLORER, 1000),
+            s.host.public(),
+            s.viewer.public(),
+            1000,
+        );
+        assert!(matches!(d, Decision::AcceptWithConsent(_)));
         let d = decide(None, &[], s.host.public(), s.viewer.public(), 1000);
         assert!(matches!(d, Decision::AcceptUnmanaged));
     }

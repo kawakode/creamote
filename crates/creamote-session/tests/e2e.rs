@@ -310,6 +310,7 @@ async fn clipboard_and_files_are_shared_when_granted() {
             policy: AcceptPolicy::AcceptAll,
             events: Some(host_ev_tx),
         }),
+        ..Default::default()
     };
     let viewer_sharing = Sharing {
         clipboard: Some(Box::new(viewer_clip.clone())),
@@ -318,6 +319,7 @@ async fn clipboard_and_files_are_shared_when_granted() {
             policy: AcceptPolicy::AcceptAll,
             events: None,
         }),
+        ..Default::default()
     };
     let policy = Policy {
         allowed: Permissions::ALL,
@@ -395,10 +397,12 @@ async fn view_only_consent_disables_sharing() {
     let host_sharing = Sharing {
         clipboard: Some(Box::new(host_clip.clone())),
         files: None,
+        ..Default::default()
     };
     let viewer_sharing = Sharing {
         clipboard: Some(Box::new(viewer_clip.clone())),
         files: None,
+        ..Default::default()
     };
     let (handle, mut events, host) =
         session_sharing(policy, Log::default(), host_sharing, viewer_sharing).await;

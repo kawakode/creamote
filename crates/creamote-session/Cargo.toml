@@ -19,6 +19,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+# Terminal distant : PTY Unix et ConPTY Windows (pas sur Android).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+portable-pty = "0.9"
+
 [dev-dependencies]
 creamote-crypto.workspace = true
 
