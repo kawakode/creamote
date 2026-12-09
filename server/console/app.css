@@ -101,6 +101,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.danger { color: var(--danger); }
 button.danger.confirm { background: var(--danger); border-color: var(--danger); color: #fff; }
 button.link { border: none; background: none; color: var(--accent); padding: 0 4px; }
+button.link.more { font-size: 12px; white-space: nowrap; }
 button:disabled { opacity: .55; cursor: default; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }

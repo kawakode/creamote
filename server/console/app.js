@@ -142,9 +142,25 @@ function ago(secs) {
   return `il y a ${Math.round(d / 86400)} j`;
 }
 
+// Au-delà de PERM_VISIBLE permissions, les suivantes sont repliées derrière « Plus ».
+const PERM_VISIBLE = 3;
+
 function permPills(perms) {
   if (!perms?.length) return h("span", { class: "muted" }, "aucune");
-  return perms.map((p) => h("span", { class: "pill", title: p }, PERM_LABEL[p] || p));
+  const pills = perms.map((p) => h("span", { class: "pill", title: p }, PERM_LABEL[p] || p));
+  // Un seul pill de plus ne vaut pas un bouton.
+  if (pills.length <= PERM_VISIBLE + 1) return pills;
+  const extra = pills.slice(PERM_VISIBLE);
+  const closed = `Plus (+${extra.length})`;
+  for (const p of extra) p.hidden = true;
+  const more = h("button", { type: "button", class: "link more", "aria-expanded": "false" }, closed);
+  more.addEventListener("click", () => {
+    const open = more.getAttribute("aria-expanded") !== "true";
+    for (const p of extra) p.hidden = !open;
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "Moins" : closed;
+  });
+  return h("span", { class: "perm-list" }, pills, more);
 }
 
 function table(headers, rows, empty) {
