@@ -159,6 +159,34 @@ message EnrollResponse {
   bytes ticket_public_key = 4;
 }
 
+// Un Quick Support (exécutable sans installation, propre à une organisation)
+// rejoint temporairement l'organisation : il apparaît dans la console tant
+// qu'il est connecté, et seuls ses techniciens obtiennent un ticket pour lui.
+// L'utilisateur présent consent toujours à chaque session.
+message SupportRequest {
+  // Code du package Quick Support, embarqué dans l'exécutable.
+  string code = 1;
+  // Nom de la machine et de l'utilisateur, affichés aux techniciens.
+  string name = 2;
+  string user = 3;
+}
+
+message SupportResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_OK = 1;
+    // Package inconnu, expiré ou révoqué.
+    STATUS_INVALID_CODE = 2;
+    // Serveur sans gestion de parc.
+    STATUS_UNAVAILABLE = 3;
+  }
+  Status status = 1;
+  string entity_name = 2;
+  // Clé publique Ed25519 des tickets de session, épinglée pour la durée du
+  // Quick Support.
+  bytes ticket_public_key = 3;
+}
+
 message RendezvousMessage {
   oneof kind {
     RegisterPeer register_peer = 1;
@@ -172,5 +200,7 @@ message RendezvousMessage {
     EnrollRequest enroll_request = 9;
     EnrollResponse enroll_response = 10;
     DirectJoin direct_join = 11;
+    SupportRequest support_request = 12;
+    SupportResponse support_response = 13;
   }
 }

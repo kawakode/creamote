@@ -173,6 +173,20 @@ avec les propriétés `SERVER`, `SERVER_PIN`, `ENROLL_TOKEN` ; `.pkg` avec la
 configuration en étiquette ; `creamote-host-install.sh` ; `.deb` et `.rpm`
 tels quels). 30 requêtes par minute et par adresse IP.
 
+**Quick Support.** Programme sans installation propre à une organisation
+(même ADR) :
+
+| Méthode | Chemin | Permission |
+| --- | --- | --- |
+| GET | `/entities/{eid}/support-packages` → `{ packages, files, server_address, public_url }` | membre (packages des parcs où `manage_devices`) |
+| POST | `/entities/{eid}/support-packages` (`{ fleet_id, name, expires_days? }`) | `manage_devices` sur le parc |
+| DELETE | `/entities/{eid}/support-packages/{pid}` | `manage_devices` sur le parc |
+| GET | `/entities/{eid}/support-sessions` → Quick Support connectés | `view_screen` sur le parc du package |
+
+Publics : `GET /qs/{code}` et `GET /qs/{code}/{fichier}` (exécutable
+étiqueté). Un ticket pour un Quick Support connecté s'obtient avec
+`POST /tickets`, comme pour une machine enrôlée.
+
 **Tickets.** Pour se connecter à une machine enrôlée, le client demande un
 ticket :
 

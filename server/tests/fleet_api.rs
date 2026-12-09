@@ -1345,3 +1345,77 @@ async fn deploy_packages_embed_enrollment_and_can_be_revoked() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test]
+async fn support_packages_publish_a_tagged_quick_support() {
+    let dir = std::env::temp_dir().join(format!("creamote-qs-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("creamote-qs-1.2.3-linux-x86_64"), b"\x7fELF qs").unwrap();
+    std::fs::write(dir.join("creamote-host-1.2.3-macos.pkg"), b"xar!").unwrap();
+    let api = Api::with(api::Services {
+        server_address: Some("relay.example.org:21400".into()),
+        server_pin: "cd".repeat(32),
+        packages_dir: Some(dir.clone()),
+        ..api::Services::ephemeral()
+    })
+    .await;
+    let (_, alice) = api.user("alice", false).await;
+    let (_, bob) = api.user("bob", false).await;
+    let eid = api.entity("alice").await;
+    let e = |p: &str| format!("/api/v1/entities/{eid}{p}");
+    let fleet = id(&api
+        .post(&e("/fleets"), &alice, json!({ "name": "Clients" }))
+        .await
+        .1);
+    api.post(&e("/members"), &alice, json!({ "email": api.email("bob") }))
+        .await;
+
+    let req = json!({ "fleet_id": fleet, "name": "Assistance" });
+    assert_eq!(
+        api.post(&e("/support-packages"), &bob, req.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (s, pkg) = api.post(&e("/support-packages"), &alice, req).await;
+    assert_eq!(s, StatusCode::CREATED, "{pkg}");
+    let path = pkg["path"].as_str().unwrap().to_owned();
+    assert!(path.starts_with("/qs/"));
+    assert_eq!(pkg["url"], Value::Null);
+    let (_, list) = api.get(&e("/support-packages"), &alice).await;
+    assert_eq!(list["packages"].as_array().unwrap().len(), 1);
+    // Seul le Quick Support est proposé (pas les installeurs du host).
+    assert_eq!(list["files"].as_array().unwrap().len(), 1);
+    assert_eq!(api.get(&e("/support-sessions"), &alice).await.1, json!([]));
+
+    let (s, _, page) = api.raw(&path).await;
+    assert_eq!(s, StatusCode::OK);
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("ACME"), "{page}");
+    assert!(page.contains(&format!("{path}/creamote-qs-1.2.3-linux-x86_64")));
+    assert!(!page.contains("macos.pkg"));
+    let (s, _, bin) = api
+        .raw(&format!("{path}/creamote-qs-1.2.3-linux-x86_64"))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(bin.starts_with(b"\x7fELF qs"));
+    let conf = String::from_utf8(creamote_tag::find(&bin).unwrap().to_vec()).unwrap();
+    let code = path.trim_start_matches("/qs/");
+    assert!(conf.contains(&format!("support_code = {code}\n")), "{conf}");
+    assert!(conf.contains("org = ACME\n"));
+    assert!(conf.contains("server = relay.example.org:21400\n"));
+    assert_eq!(
+        api.raw(&format!("{path}/creamote-host-1.2.3-macos.pkg"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(api.db.support_package(code).await.unwrap().is_some());
+
+    assert_eq!(
+        api.delete(&e(&format!("/support-packages/{}", id(&pkg))), &alice)
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(api.raw(&path).await.0, StatusCode::NOT_FOUND);
+    assert!(api.db.support_package(code).await.unwrap().is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

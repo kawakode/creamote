@@ -15,6 +15,7 @@ mod deploy;
 mod device;
 mod entity;
 mod keys;
+mod quick;
 mod relay;
 mod sso;
 
@@ -110,6 +111,8 @@ pub struct Services {
     pub packages_dir: Option<PathBuf>,
     /// Sessions depuis la console (absent : API seule, sans rendezvous).
     pub gateway: Option<Arc<dyn Gateway>>,
+    /// Sessions Quick Support en cours (tenues par le rendezvous).
+    pub support: crate::support::Registry,
 }
 
 impl Services {
@@ -127,6 +130,7 @@ impl Services {
             public_url: None,
             packages_dir: None,
             gateway: None,
+            support: Default::default(),
         }
     }
 }
@@ -145,6 +149,7 @@ pub struct AppState {
     pub webauthn: Option<Arc<crate::webauthn::WebAuthn>>,
     pub public_url: Option<String>,
     pub packages_dir: Option<PathBuf>,
+    pub support: crate::support::Registry,
     /// Liens publics de téléchargement, par adresse IP.
     pub download_limiter: Arc<WindowLimiter>,
     pub gateway: Option<Arc<dyn Gateway>>,
@@ -248,6 +253,15 @@ pub fn router(db: Db, services: Services) -> Router {
             "/entities/{eid}/deploy-packages/{pid}",
             delete(deploy::remove),
         )
+        .route(
+            "/entities/{eid}/support-packages",
+            get(quick::list).post(quick::create),
+        )
+        .route(
+            "/entities/{eid}/support-packages/{pid}",
+            delete(quick::remove),
+        )
+        .route("/entities/{eid}/support-sessions", get(quick::sessions))
         .route("/entities/{eid}/devices", get(device::list))
         .route(
             "/entities/{eid}/devices/{did}",
@@ -274,6 +288,7 @@ pub fn router(db: Db, services: Services) -> Router {
         webauthn: services.webauthn,
         public_url: services.public_url,
         packages_dir: services.packages_dir,
+        support: services.support,
         download_limiter: Arc::new(WindowLimiter::new(
             DOWNLOADS_PER_MINUTE,
             Duration::from_secs(60),
@@ -287,6 +302,8 @@ pub fn router(db: Db, services: Services) -> Router {
         )
         .route("/dl/{link}", get(deploy::public_page))
         .route("/dl/{link}/{file}", get(deploy::public_file))
+        .route("/qs/{code}", get(quick::public_page))
+        .route("/qs/{code}/{file}", get(quick::public_file))
         .merge(console::router())
         .with_state(state)
 }

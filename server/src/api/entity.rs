@@ -123,6 +123,7 @@ pub async fn remove(
     for q in [
         "DELETE FROM devices WHERE entity_id = $1",
         "DELETE FROM deploy_packages WHERE entity_id = $1",
+        "DELETE FROM support_packages WHERE entity_id = $1",
         "DELETE FROM enrollment_tokens WHERE entity_id = $1",
         "UPDATE fleets SET parent_id = NULL WHERE entity_id = $1",
     ] {
@@ -455,10 +456,12 @@ pub async fn delete_fleet(
     if device.is_some() {
         return Err(ApiError::Conflict("le parc contient des machines".into()));
     }
-    sqlx::query("DELETE FROM deploy_packages WHERE fleet_id = $1")
-        .bind(&fid)
-        .execute(st.db.pool())
-        .await?;
+    for q in [
+        "DELETE FROM deploy_packages WHERE fleet_id = $1",
+        "DELETE FROM support_packages WHERE fleet_id = $1",
+    ] {
+        sqlx::query(q).bind(&fid).execute(st.db.pool()).await?;
+    }
     sqlx::query("DELETE FROM enrollment_tokens WHERE fleet_id = $1")
         .bind(&fid)
         .execute(st.db.pool())

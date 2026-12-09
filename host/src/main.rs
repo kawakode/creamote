@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 mod config;
 mod consent;
 mod service;
+mod support_window;
 mod update;
 
 use anyhow::Context;
@@ -324,8 +325,142 @@ fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+    if args.command.is_none()
+        && !args.service
+        && args.server.is_none()
+        && let Some(qs) = QuickSupport::detect()
+    {
+        return tokio::runtime::Runtime::new()?.block_on(run_quick_support(qs, args.encoder));
+    }
     let settings = Settings::resolve(args)?;
     tokio::runtime::Runtime::new()?.block_on(run(settings))
+}
+
+/// Quick Support : exécutable étiqueté par le serveur pour une organisation
+/// (voir `docs/adr/0006-packages-generes.md`).
+struct QuickSupport {
+    server: String,
+    pin: ServerPin,
+    code: String,
+    org: String,
+}
+
+impl QuickSupport {
+    /// Configuration embarquée dans l'exécutable en cours, s'il s'agit d'un
+    /// Quick Support.
+    fn detect() -> Option<Self> {
+        let exe = std::env::current_exe().ok()?;
+        let tag = creamote_tag::read_file(&exe).ok()??;
+        let cfg = HostConfig::parse(std::str::from_utf8(&tag).ok()?).ok()?;
+        Some(Self {
+            server: cfg.server?,
+            pin: cfg.server_pin?.parse().ok()?,
+            code: cfg.support_code?,
+            org: cfg.org.unwrap_or_default(),
+        })
+    }
+}
+
+/// Lance le Quick Support : fenêtre avec l'ID, sessions sur ticket de
+/// l'organisation et toujours avec le consentement de l'utilisateur présent.
+/// Fermer la fenêtre arrête le programme.
+async fn run_quick_support(qs: QuickSupport, encoder: Preference) -> anyhow::Result<()> {
+    support_window::hide_own_console();
+    creamote_capture::init();
+    // Identité éphémère : un nouvel ID à chaque lancement, rien n'est écrit
+    // sur la machine.
+    let identity = Arc::new(DeviceIdentity::generate());
+    let device_id = identity.device_id().to_string();
+    println!("Quick Support « {} », ID {device_id}", qs.org);
+    let text = support_window::id_message(&qs.org, &device_id);
+    std::thread::spawn(move || {
+        support_window::show(&text, "Arrêter l'assistance");
+        std::process::exit(0);
+    });
+    let mut delay = RETRY_MIN;
+    loop {
+        let started = Instant::now();
+        match quick_support_session(&qs, &identity, encoder).await {
+            Ok(()) => println!("Serveur déconnecté."),
+            Err(e) => {
+                eprintln!("Quick Support : {e:#}");
+                if let Some(creamote_net::NetError::Support(status)) =
+                    e.downcast_ref::<creamote_net::NetError>()
+                {
+                    let why = match status {
+                        creamote_net::SupportStatus::InvalidCode => {
+                            "Ce programme d'assistance a expiré ou a été révoqué. \
+                             Demandez un nouveau lien à votre interlocuteur."
+                        }
+                        _ => "Le serveur n'accepte pas l'assistance à distance.",
+                    };
+                    support_window::show(why, "Fermer");
+                    std::process::exit(1);
+                }
+            }
+        }
+        if started.elapsed() > RETRY_MAX {
+            delay = RETRY_MIN;
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(RETRY_MAX);
+    }
+}
+
+async fn quick_support_session(
+    qs: &QuickSupport,
+    identity: &Arc<DeviceIdentity>,
+    encoder: Preference,
+) -> anyhow::Result<()> {
+    let addr = creamote_net::resolve_server(&qs.server)
+        .await
+        .with_context(|| format!("serveur {}", qs.server))?;
+    let options = RegisterOptions {
+        accept_direct: true,
+        relay_only: false,
+    };
+    let mut rv = RendezvousClient::register_with(addr, qs.pin, identity, options).await?;
+    let name = config::hostname().unwrap_or_default();
+    let r = rv
+        .support(&qs.code, &name, &support_window::user_name())
+        .await?;
+    let enrollment = Enrollment {
+        ticket_key: r
+            .ticket_public_key
+            .as_slice()
+            .try_into()
+            .context("clé de tickets invalide")?,
+        server: qs.server.clone(),
+        server_pin: qs.pin.to_string(),
+        entity_name: r.entity_name,
+        fleet_name: String::new(),
+    };
+    println!(
+        "Quick Support ouvert pour « {} » : sessions sur ticket, avec consentement.",
+        enrollment.entity_name
+    );
+    let relay_bitrate_cap = rv
+        .registration()
+        .policy
+        .as_ref()
+        .map(|p| p.max_relay_bitrate_bps)
+        .filter(|&bps| bps > 0)
+        .map(|bps| u32::try_from(bps * 9 / 10).unwrap_or(u32::MAX));
+    let ctx = Ctx {
+        identity: identity.clone(),
+        relay_bitrate_cap,
+        enrollment: Some(enrollment),
+        media: Media::native(encoder),
+        unattended_dev: false,
+        always_consent: true,
+        clipboard: true,
+        // Quick Support : écran seulement (la personne aidée consent à
+        // chaque session, sans voir ce qu'un terminal exécuterait).
+        terminal: false,
+        file_explorer: false,
+        files_dir: Some(default_files_dir(false)),
+    };
+    serve(rv, addr, ctx).await
 }
 
 /// Sessions en cours (on ne redémarre pas pour une mise à jour pendant
@@ -522,6 +657,7 @@ async fn connect_and_serve(
         enrollment,
         media: Media::native(settings.encoder),
         unattended_dev: settings.unattended_dev,
+        always_consent: false,
         clipboard: settings.clipboard,
         files_dir: settings.files_dir.clone(),
         terminal: settings.terminal,
@@ -536,6 +672,9 @@ struct Ctx {
     enrollment: Option<Enrollment>,
     media: Media,
     unattended_dev: bool,
+    /// Quick Support : l'utilisateur présent consent toujours, même si le
+    /// ticket accorde `unattended`.
+    always_consent: bool,
     clipboard: bool,
     files_dir: Option<PathBuf>,
     terminal: bool,
@@ -602,6 +741,11 @@ impl Ctx {
                 allowed: Permissions::ALL,
                 consent: if self.unattended_dev { None } else { prompt() },
                 user_email: None,
+            },
+            Decision::Accept(t) if self.always_consent => Policy {
+                allowed: Permissions::from_bits_truncate(t.permissions),
+                consent: prompt(),
+                user_email: Some(t.user_email),
             },
             Decision::Accept(t) => Policy {
                 allowed: Permissions::from_bits_truncate(t.permissions),

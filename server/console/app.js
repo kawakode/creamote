@@ -55,6 +55,10 @@ const ACTIONS = {
   "deploy_package.create": "Package de déploiement créé",
   "deploy_package.delete": "Package de déploiement révoqué",
   "deploy_package.download": "Package de déploiement téléchargé",
+  "support_package.create": "Quick Support créé",
+  "support_package.delete": "Quick Support révoqué",
+  "support_package.download": "Quick Support téléchargé",
+  "support_session.start": "Session Quick Support ouverte",
   "device.enroll": "Machine enrôlée",
   "device.update": "Machine modifiée",
   "device.delete": "Machine retirée",
@@ -668,6 +672,7 @@ const TABS = [
   ["devices", "Machines"],
   ["fleets", "Parcs"],
   ["deploy", "Déploiement"],
+  ["support", "Quick Support"],
   ["members", "Membres"],
   ["groups", "Groupes"],
   ["roles", "Rôles"],
@@ -714,7 +719,7 @@ async function entityView(eid, tab) {
   const base = `/entities/${encodeURIComponent(eid)}`;
   const can = (p) => ent.permissions.includes(p);
   const ctx = { eid, base, can, ent };
-  const views = { devices: devicesTab, fleets: fleetsTab, deploy: deployTab, members: membersTab, groups: groupsTab, roles: rolesTab, bindings: bindingsTab, audit: auditTab };
+  const views = { devices: devicesTab, fleets: fleetsTab, deploy: deployTab, support: supportTab, members: membersTab, groups: groupsTab, roles: rolesTab, bindings: bindingsTab, audit: auditTab };
   const view = views[tab] || devicesTab;
   return [
     h("h1", {}, ent.name),
@@ -891,6 +896,65 @@ async function deployTab(ctx) {
     ],
     h("p", { class: "muted small" },
       "Windows : MSI configuré (non signé s'il l'était). macOS : paquet configuré ; sans signature Apple, l'utilisateur l'ouvre par clic droit › Ouvrir. Linux : script qui installe le .deb ou le .rpm puis configure le host."),
+  ];
+}
+
+async function supportTab(ctx) {
+  const { base } = ctx;
+  const [data, sessions, fleets] = await Promise.all([
+    get(`${base}/support-packages`), get(`${base}/support-sessions`), get(`${base}/fleets`),
+  ]);
+  const managed = await manageableFleets(ctx, fleets);
+  const fleetName = Object.fromEntries(fleets.map((f) => [f.id, f.name]));
+  const notes = [];
+  if (!data.server_address) {
+    notes.push(h("div", { class: "banner error", role: "alert" },
+      "Adresse du serveur inconnue : lancez creamote-server avec --relay-addr (ou CREAMOTE_RELAY_ADDR) pour créer des Quick Support."));
+  }
+  if (!data.files.length) {
+    notes.push(h("div", { class: "banner error", role: "alert" },
+      "Aucun exécutable Quick Support sur le serveur. Téléchargez ceux de la release avec : ",
+      h("code", {}, "creamote-server packages fetch")));
+  }
+  const cards = data.packages.map((p) => {
+    const url = p.url || `${location.origin}${p.path}`;
+    return h("div", { class: "card" },
+      h("h3", {}, p.name, " ", h("span", { class: "muted small" }, `parc ${fleetName[p.fleet_id] || "—"}`)),
+      h("p", {}, "Lien public : ", h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url), " ", copyButton(url)),
+      h("p", { class: "muted small" },
+        `${p.downloads} téléchargement${p.downloads > 1 ? "s" : ""} · créé le ${fmtDate(p.created_at)} · `,
+        p.expires_at ? `expire le ${fmtDate(p.expires_at)}` : "sans expiration"),
+      h("div", { class: "actions" }, dangerButton("Révoquer", () => del(`${base}/support-packages/${p.id}`))));
+  });
+  const options = fleetOptions(fleets).filter(([id]) => managed.has(id));
+  return [
+    h("p", { class: "muted" },
+      "Le Quick Support est un programme sans installation, à envoyer à la personne à aider. Il affiche un ID ; seuls les membres de l'organisation ayant accès au parc choisi peuvent s'y connecter, et la personne accepte chaque connexion."),
+    h("h2", {}, "En cours"),
+    table(["Machine", "ID", "Utilisateur", "Package", "Depuis"], sessions.map((x) => [
+      h("td", {}, h("strong", {}, x.name || "—"), h("div", { class: "muted small" }, x.platform)),
+      h("td", { class: "nowrap" }, h("code", {}, x.device_id), " ", copyButton(x.device_id)),
+      x.user || "—", x.package_name, ago(x.since),
+    ]), "Aucun Quick Support connecté."),
+    h("h2", {}, "Liens Quick Support"),
+    notes,
+    cards.length ? cards : h("p", { class: "empty" }, "Aucun lien Quick Support."),
+    options.length === 0 ? null : [
+      h("h2", {}, "Nouveau lien"),
+      h("form", { class: "inline card", onsubmit: onSubmit(async (d, f) => {
+        await post(`${base}/support-packages`, {
+          fleet_id: d.fleet_id, name: d.name,
+          expires_days: d.expires_days ? Number(d.expires_days) : null,
+        });
+        f.reset();
+        flash("Lien Quick Support créé.");
+        await render();
+      }) },
+        h("label", {}, "Parc (permissions des techniciens)", select("fleet_id", options)),
+        h("label", {}, "Nom", h("input", { name: "name", required: true, maxlength: 200, placeholder: "Assistance clients" })),
+        h("label", {}, "Validité (jours, vide = jusqu'à révocation)", h("input", { name: "expires_days", type: "number", min: 1, max: 3650 })),
+        h("button", { class: "primary", type: "submit", disabled: !data.server_address }, "Créer")),
+    ],
   ];
 }
 

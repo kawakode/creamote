@@ -99,6 +99,8 @@ jobs:
         run: |
           tar -C target/release -czf "dist/creamote-server-$VERSION-linux-x86_64.tar.gz" creamote-server
           tar -C target/release -czf "dist/creamote-cli-$VERSION-linux-x86_64.tar.gz" creamote-cli
+          # Quick Support : le host, étiqueté par le serveur pour une organisation.
+          cp target/release/creamote-host "dist/creamote-qs-$VERSION-linux-x86_64"
       - name: client (deb, rpm, AppImage)
         working-directory: client/src-tauri
         env:
@@ -163,6 +165,9 @@ jobs:
             -d Version=$env:VERSION -d HostExe=target/release/creamote-host.exe `
             -o "dist/creamote-host-$env:VERSION-x64.msi"
           Compress-Archive target/release/creamote-cli.exe "dist/creamote-cli-$env:VERSION-windows-x64.zip"
+          # Quick Support : le host lui-même, que le serveur étiquette pour une
+          # organisation (docs/adr/0006-packages-generes.md).
+          Copy-Item target/release/creamote-host.exe "dist/creamote-qs-$env:VERSION-windows-x64.exe"
       - name: paquets du client (MSI, NSIS)
         working-directory: client/src-tauri
         shell: pwsh

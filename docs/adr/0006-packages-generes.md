@@ -1,6 +1,6 @@
 # ADR 0006 : packages générés par le serveur (déploiement managé, Quick Support)
 
-- Statut : proposé
+- Statut : accepté (étape 1 : PR #29 ; étape 2 : Quick Support Windows et Linux)
 - Date : 2026-12-08
 
 ## Contexte
@@ -48,6 +48,12 @@ Une application ad hoc ou Developer ID est scellée : tout ajout dans le bundle 
 - **Package Quick Support** (table `support_packages`) : entité, nom affiché, code public, révocation. Les sessions Quick Support connectées apparaissent dans la console de l'organisation (ID, nom de la machine, utilisateur, depuis quand) et seuls ses techniciens y obtiennent un ticket : le Quick Support exige un ticket signé par le serveur **et** le consentement de l'utilisateur.
 - **Liens publics**, sans authentification, hors `/api` authentifiée : `/dl/<secret>` (page qui détecte l'OS et propose les fichiers) et `/dl/<secret>/<fichier>` (fichier personnalisé, généré à la volée et mis en cache). Limitation de débit par IP, journal d'audit de chaque génération.
 - **Console** : sur l'entité, onglet « Déploiement » (choisir le parc → créer un package → liens par OS, commandes de déploiement de masse existantes avec le jeton du package) et onglet « Quick Support » (créer, copier le lien public, révoquer ; liste des sessions en cours).
+
+### Quick Support (étape 2)
+
+- L'exécutable Quick Support est **le binaire du host** (`creamote-qs-<v>-windows-x64.exe`, `creamote-qs-<v>-linux-x86_64` dans la release). Lancé sans option, s'il porte une étiquette avec `support_code`, il passe en mode Quick Support : identité éphémère (nouvel ID à chaque lancement, rien n'est écrit), fenêtre native avec l'ID (sa fermeture arrête le programme), console Windows détachée si le programme a été lancé par un double-clic.
+- Protocole : après l'enregistrement, `SupportRequest { code, name, user }` ; le serveur vérifie le package et rend la clé des tickets (`SupportResponse`). Le Quick Support l'épingle comme un host enrôlé : une session exige un ticket de l'organisation, **et** le consentement de l'utilisateur présent même si le ticket accorde `unattended`.
+- Le serveur garde les sessions Quick Support en mémoire (elles disparaissent avec la connexion) ; `POST /tickets` les trouve par leur ID, avec les permissions de l'utilisateur sur le parc du package. Révoquer le package ferme ses sessions côté serveur et refuse les exécutables déjà téléchargés.
 
 ## Étapes (une PR chacune)
 
