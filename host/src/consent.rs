@@ -190,12 +190,12 @@ fn platform_dialog(text: &str, choices: &Choices) -> Option<Consent> {
     let secs = DIALOG_TIMEOUT.as_secs().to_string();
     let script = if choices.view_only {
         "set r to display dialog (item 1 of argv) with title (item 2 of argv) \
-         buttons {\"Refuser\", \"Vue seule\", \"Autoriser le contrôle\"} \
+         buttons {\"Refuser\", \"Vue seule\", (item 4 of argv)} \
          default button \"Refuser\" cancel button \"Refuser\" with icon caution \
          giving up after ((item 3 of argv) as integer)"
     } else {
         "set r to display dialog (item 1 of argv) with title (item 2 of argv) \
-         buttons {\"Refuser\", \"Autoriser\"} \
+         buttons {\"Refuser\", (item 4 of argv)} \
          default button \"Refuser\" cancel button \"Refuser\" with icon caution \
          giving up after ((item 3 of argv) as integer)"
     };
@@ -214,10 +214,11 @@ fn platform_dialog(text: &str, choices: &Choices) -> Option<Consent> {
         text,
         TITLE,
         &secs,
+        choices.allow,
     ]);
     run(cmd).map(|(code, out)| match (code, out.trim()) {
-        (Some(0), "Autoriser le contrôle" | "Autoriser") => Consent::Control,
-        (Some(0), "Vue seule") => Consent::ViewOnly,
+        (Some(0), "Vue seule") if choices.view_only => Consent::ViewOnly,
+        (Some(0), button) if button == choices.allow => Consent::Control,
         _ => Consent::Deny,
     })
 }
@@ -237,14 +238,15 @@ fn platform_dialog(text: &str, choices: &Choices) -> Option<Consent> {
         "{TITLE} ({})",
         std::process::id() ^ Instant::now().elapsed().subsec_nanos()
     );
+    let allow = choices.allow.to_lowercase();
     let (body, buttons) = if choices.view_only {
         (
-            format!("{text}\n\nOui : autoriser le contrôle\nNon : vue seule\nAnnuler : refuser"),
+            format!("{text}\n\nOui : {allow}\nNon : vue seule\nAnnuler : refuser"),
             MB_YESNOCANCEL | MB_DEFBUTTON3,
         )
     } else {
         (
-            format!("{text}\n\nOui : autoriser\nNon : refuser"),
+            format!("{text}\n\nOui : {allow}\nNon : refuser"),
             MB_YESNO | MB_DEFBUTTON2,
         )
     };
