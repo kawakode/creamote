@@ -6,6 +6,8 @@
 //! - [`viewer`] : ouvre la session, reçoit la vidéo, envoie clavier et souris.
 //! - [`sharing`] : presse-papier partagé et transfert de fichiers (M3),
 //!   activés par chaque côté et accordés par le host.
+//! - [`terminal`] et [`explorer`] : terminal distant et explorateur de
+//!   fichiers du host, offerts par le host et accordés par le ticket.
 //!
 //! Flux : voir `proto/creamote/session.proto`. Les images encodées sont
 //! découpées en [`VideoChunk`](creamote_proto::session::v1::VideoChunk) ; le
@@ -19,13 +21,16 @@ use creamote_proto::session::v1 as pb;
 use prost::Message;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+pub mod explorer;
 pub mod host;
 pub mod rate;
 pub mod sharing;
+#[cfg(not(target_os = "android"))]
+pub mod terminal;
 pub mod viewer;
 
 pub use creamote_transfer;
-pub use sharing::{FilesConfig, Sharing};
+pub use sharing::{FilesConfig, Sharing, TerminalConfig};
 
 pub use pb::session_end::Reason as EndReason;
 
@@ -62,6 +67,8 @@ pub fn to_proto(p: Permissions) -> pb::Permissions {
         control_input: p.contains(Permissions::CONTROL),
         clipboard: p.contains(Permissions::CLIPBOARD),
         file_transfer: p.contains(Permissions::FILE_TRANSFER),
+        terminal: p.contains(Permissions::TERMINAL),
+        file_explorer: p.contains(Permissions::FILE_EXPLORER),
     }
 }
 
@@ -74,6 +81,8 @@ pub fn from_proto(p: Option<&pb::Permissions>) -> Permissions {
         (p.control_input, Permissions::CONTROL),
         (p.clipboard, Permissions::CLIPBOARD),
         (p.file_transfer, Permissions::FILE_TRANSFER),
+        (p.terminal, Permissions::TERMINAL),
+        (p.file_explorer, Permissions::FILE_EXPLORER),
     ]
     .into_iter()
     .filter(|(on, _)| *on)

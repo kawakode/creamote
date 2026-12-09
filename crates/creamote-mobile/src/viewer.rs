@@ -196,6 +196,7 @@ async fn open(
     let sharing = Sharing {
         clipboard: clipboard.map(|c| Box::new(AppClipboard(c)) as _),
         files: None,
+        ..Default::default()
     };
     let (tx, rx) = chan.split();
     let (handle, mut events) = viewer::start_with(

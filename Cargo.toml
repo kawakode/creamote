@@ -10,6 +10,7 @@ members = [
     "crates/creamote-session",
     "crates/creamote-transfer",
     "crates/creamote-mobile",
+    "crates/creamote-web",
     "server",
     "host",
     "cli",
@@ -40,7 +41,9 @@ prost-build = "0.14"
 protox = "0.10"
 bytes = "1"
 thiserror = "2"
-snow = "0.10"
+# Sans la fonction `std` de snow, qui active `ring` (code C : clang requis
+# pour le viewer WebAssembly de la console). Rien ne change côté natif.
+snow = { version = "0.10", default-features = false, features = ["default-resolver", "default-resolver-crypto"] }
 ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 blake3 = "1"
@@ -101,3 +104,10 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Module WebAssembly de la console web (compilé par le build.rs du serveur).
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"

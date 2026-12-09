@@ -455,7 +455,7 @@ pub async fn issue_ticket(
         }
     }
     let (d, perms) = found.ok_or(ApiError::NotFound)?;
-    if !perms.contains(Permissions::VIEW) {
+    if !perms.intersects(Permissions::SESSION) {
         return Err(ApiError::Forbidden);
     }
     let issued_at = now();
@@ -485,5 +485,168 @@ pub async fn issue_ticket(
         "device_id": DeviceId::from_signing_key(&d.signing_key).to_string(),
         "permissions": perms,
         "expires_at": expires_at,
+    })))
+}
+
+// ------------------------------------------ sessions ouvertes par la console
+
+/// Ce que la console ouvre sur une machine.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Bureau à distance : écran, contrôle, presse-papier, fichiers glissés.
+    Desktop,
+    /// Terminal distant.
+    Terminal,
+    /// Explorateur de fichiers.
+    Files,
+}
+
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Desktop => "desktop",
+            Mode::Terminal => "terminal",
+            Mode::Files => "files",
+        }
+    }
+
+    /// Permission indispensable.
+    fn needed(self) -> Permissions {
+        match self {
+            Mode::Desktop => Permissions::VIEW,
+            Mode::Terminal => Permissions::TERMINAL,
+            Mode::Files => Permissions::FILE_EXPLORER,
+        }
+    }
+
+    /// Permissions que le ticket peut porter pour ce mode : le moindre
+    /// privilège, même si l'utilisateur a davantage de droits.
+    fn scope(self) -> Permissions {
+        let base = match self {
+            Mode::Desktop => Permissions::VIEW
+                .union(Permissions::CONTROL)
+                .union(Permissions::CLIPBOARD)
+                .union(Permissions::FILE_TRANSFER),
+            Mode::Terminal => Permissions::TERMINAL,
+            Mode::Files => Permissions::FILE_EXPLORER,
+        };
+        base.union(Permissions::UNATTENDED)
+    }
+}
+
+/// Identité éphémère générée par le navigateur (hexadécimal).
+#[derive(Deserialize)]
+pub struct ViewerIdentity {
+    signing_key: String,
+    noise_static_key: String,
+    binding: String,
+}
+
+#[derive(Deserialize)]
+pub struct OpenSession {
+    mode: Mode,
+    viewer: ViewerIdentity,
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// Ouvre une session depuis la console : ticket limité au mode demandé,
+/// émis pour l'identité éphémère du navigateur, puis offre transmise au
+/// host. Le navigateur rejoint ensuite le relay par `GET /api/v1/relay`
+/// (WebSocket) avec `session_id` et `relay_token`.
+pub async fn open_session(
+    State(st): State<AppState>,
+    user: CurrentUser,
+    super::ClientIp(ip): super::ClientIp,
+    Path((eid, did)): Path<(String, String)>,
+    Json(req): Json<OpenSession>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use creamote_net::RejectReason;
+    use creamote_proto::common::v1::DeviceIdentity as ProtoIdentity;
+
+    let gateway = st.gateway.clone().ok_or(ApiError::NotFound)?;
+    let access = st.access(&user, &eid).await?;
+    let d = load_device(&st, &eid, &did).await?;
+    let perms = access.on(d.target());
+    if perms == Permissions::NONE {
+        return Err(ApiError::NotFound);
+    }
+    if !perms.contains(req.mode.needed()) {
+        return Err(ApiError::Forbidden);
+    }
+    let granted = perms.intersection(req.mode.scope());
+
+    let bad = || ApiError::BadRequest("viewer : identité invalide".into());
+    let viewer = ProtoIdentity {
+        signing_public_key: unhex(&req.viewer.signing_key).ok_or_else(bad)?,
+        noise_static_key: unhex(&req.viewer.noise_static_key).ok_or_else(bad)?,
+        noise_key_signature: unhex(&req.viewer.binding).ok_or_else(bad)?,
+    };
+    creamote_net::ident::from_proto(&viewer).map_err(|_| bad())?;
+    if !(st.online)(&d.signing_key) {
+        return Err(ApiError::Conflict("la machine est hors ligne".into()));
+    }
+
+    let issued_at = now();
+    let t = SessionTicket {
+        version: TICKET_VERSION,
+        host_signing_key: d.signing_key.to_vec(),
+        viewer_signing_key: viewer.signing_public_key.clone(),
+        user_id: user.id.clone(),
+        user_email: user.email.clone(),
+        permissions: granted.bits(),
+        issued_at,
+        expires_at: issued_at + TICKET_TTL_SECS,
+        entity_id: d.entity_id.clone(),
+    };
+    let signed = ticket::sign(&st.ticket_key, &t);
+    let device_id = DeviceId::from_signing_key(&d.signing_key).to_string();
+    st.audit(
+        Some(&d.entity_id),
+        &user,
+        "session.open",
+        &d.id,
+        json!({ "mode": req.mode.name(), "viewer_key": hex(&viewer.signing_public_key), "permissions": granted }),
+    )
+    .await?;
+    let grant = gateway
+        .connect(super::BrowserRequest {
+            target_device_id: device_id.clone(),
+            viewer,
+            ticket: signed,
+            client_ip: ip,
+        })
+        .await
+        .map_err(|reason| match reason {
+            RejectReason::TargetOffline | RejectReason::NotRegistered => {
+                ApiError::Conflict("la machine est hors ligne".into())
+            }
+            RejectReason::Declined => ApiError::Conflict(
+                "la machine a refusé la session (ticket refusé : machine enrôlée ailleurs ?)"
+                    .into(),
+            ),
+            RejectReason::RelayFull | RejectReason::QuotaExceeded | RejectReason::RateLimited => {
+                ApiError::Conflict("relay indisponible, réessayez dans un instant".into())
+            }
+            other => ApiError::Internal(format!("ouverture de session : {other:?}")),
+        })?;
+    Ok(Json(json!({
+        "session_id": hex(&grant.session_id),
+        "relay_token": hex(&grant.relay_token),
+        "expires_in": grant.expires_in_seconds,
+        "device_id": device_id,
+        "name": d.name,
+        "platform": d.platform,
+        "permissions": granted,
     })))
 }
