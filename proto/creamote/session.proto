@@ -10,6 +10,11 @@ message Permissions {
   bool control_input = 2;
   bool clipboard = 3;
   bool file_transfer = 4;
+  // Terminal distant (shell du host).
+  bool terminal = 5;
+  // Explorateur de fichiers : parcourir, lire et modifier les fichiers du
+  // host.
+  bool file_explorer = 6;
 }
 
 message Hello {
@@ -207,13 +212,140 @@ message SessionEnd {
 // Le viewer envoie ensuite VideoConfig (écran, débit et cadence souhaités) ; le
 // host répond par le VideoConfig effectif puis diffuse des VideoChunk.
 //
-// Numérotation du oneof : 1 à 19 pour M2, 20 à 39 réservés à M3.
+// Numérotation du oneof : 1 à 19 pour M2, 20 à 39 réservés à M3, 40 à 59
+// pour le terminal et l'explorateur de fichiers.
 // Multi-écrans (M3) : le host renvoie la liste des écrans quand elle change
 // (écran branché, débranché, résolution modifiée). Si l'écran diffusé
 // disparaît, le host bascule sur l'écran principal et envoie un nouveau
 // VideoConfig.
 message DisplayList {
   repeated Display displays = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Terminal distant (permission `terminal`). Le viewer ouvre un terminal
+// (pseudo-terminal du host : PTY sous Unix, ConPTY sous Windows) avec le
+// shell par défaut ; les octets saisis et affichés circulent tels quels
+// (séquences VT) dans `TerminalData`, dans les deux sens.
+
+message TerminalOpen {
+  // Choisi par le viewer, unique dans la session.
+  uint32 terminal_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+// Réponse du host : terminal ouvert (sinon `TerminalClose` avec l'erreur).
+message TerminalOpened {
+  uint32 terminal_id = 1;
+  // Shell lancé, ex. « /bin/bash » ou « powershell.exe ».
+  string shell = 2;
+}
+
+message TerminalData {
+  uint32 terminal_id = 1;
+  bytes data = 2;
+}
+
+message TerminalResize {
+  uint32 terminal_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+// Fermeture par le viewer, ou fin du shell côté host.
+message TerminalClose {
+  uint32 terminal_id = 1;
+  // Code de sortie du shell (host), -1 si inconnu.
+  int32 exit_code = 2;
+  // Échec d'ouverture ou erreur, lisible.
+  string error = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Explorateur de fichiers (permission `file_explorer`). Requêtes du viewer,
+// réponses du host portant le même `request_id`. Chemins absolus au format
+// du host (« C:\Users », « /home »). Les lectures et écritures se font par
+// morceaux d'au plus `FS_CHUNK` (60 000) octets ; le viewer règle lui-même le
+// nombre de requêtes en vol.
+
+message FsRequest {
+  uint64 request_id = 1;
+  oneof op {
+    // Contenu d'un dossier ; chemin vide = racines (lecteurs sous Windows,
+    // « / » et le dossier personnel ailleurs).
+    FsList list = 2;
+    FsMkdir mkdir = 3;
+    FsRename rename = 4;
+    FsRemove remove = 5;
+    FsRead read = 6;
+    FsWrite write = 7;
+  }
+}
+
+message FsList {
+  string path = 1;
+}
+
+message FsMkdir {
+  string path = 1;
+}
+
+message FsRename {
+  string from = 1;
+  string to = 2;
+}
+
+message FsRemove {
+  string path = 1;
+  // Dossier non vide : supprimer son contenu.
+  bool recursive = 2;
+}
+
+message FsRead {
+  string path = 1;
+  uint64 offset = 2;
+  uint32 length = 3;
+}
+
+message FsWrite {
+  string path = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+  // Premier morceau : crée le fichier (échoue s'il existe, sauf `overwrite`).
+  bool create = 4;
+  bool overwrite = 5;
+}
+
+message FsEntry {
+  string name = 1;
+  // Chemin complet, à renvoyer tel quel dans les requêtes.
+  string path = 2;
+  bool dir = 3;
+  uint64 size = 4;
+  // Millisecondes Unix, 0 = inconnue.
+  int64 modified_unix_ms = 5;
+  bool symlink = 6;
+  bool hidden = 7;
+}
+
+message FsResponse {
+  uint64 request_id = 1;
+  // Non vide : la requête a échoué (message lisible).
+  string error = 2;
+  // `list` : chemin listé (canonique), son parent (vide pour une racine),
+  // le séparateur du host et les entrées.
+  string path = 3;
+  string parent = 4;
+  string separator = 5;
+  repeated FsEntry entries = 6;
+  // `read` : données, taille totale du fichier, fin atteinte.
+  bytes data = 7;
+  uint64 size = 8;
+  bool eof = 9;
+  // `list` d'un grand dossier : d'autres réponses suivent pour cette
+  // requête (une réponse doit tenir dans un message chiffré).
+  bool partial = 10;
 }
 
 message SessionMessage {
@@ -237,5 +369,12 @@ message SessionMessage {
     FileCancel file_cancel = 26;
     FileResult file_result = 27;
     DisplayList display_list = 28;
+    TerminalOpen terminal_open = 40;
+    TerminalOpened terminal_opened = 41;
+    TerminalData terminal_data = 42;
+    TerminalResize terminal_resize = 43;
+    TerminalClose terminal_close = 44;
+    FsRequest fs_request = 45;
+    FsResponse fs_response = 46;
   }
 }

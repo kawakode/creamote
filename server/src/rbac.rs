@@ -31,7 +31,9 @@ pub const BUILTIN_ROLES: [BuiltinRole; 4] = [
             .union(Permissions::CLIPBOARD)
             .union(Permissions::FILE_TRANSFER)
             .union(Permissions::UNATTENDED)
-            .union(Permissions::MANAGE_DEVICES),
+            .union(Permissions::MANAGE_DEVICES)
+            .union(Permissions::TERMINAL)
+            .union(Permissions::FILE_EXPLORER),
     },
     BuiltinRole {
         id: "technician",

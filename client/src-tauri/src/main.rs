@@ -231,6 +231,7 @@ async fn open(
             policy: AcceptPolicy::Ask,
             events: Some(transfer_tx),
         }),
+        ..Default::default()
     };
     let transfer_events = events.clone();
     tauri::async_runtime::spawn(async move {

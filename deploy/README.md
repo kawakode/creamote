@@ -52,6 +52,8 @@ admin.example.org {
 }
 ```
 
+La console se connecte aussi aux machines (terminal, fichiers, bureau) par une WebSocket sur `/api/v1/relay` : Caddy la relaie sans réglage ; avec nginx, ajoutez à la `location` `proxy_http_version 1.1;`, `proxy_set_header Upgrade $http_upgrade;`, `proxy_set_header Connection "upgrade";` et un `proxy_read_timeout` long (par exemple `1h`). Le bureau à distance dans le navigateur exige HTTPS (WebCodecs).
+
 Passez `--relay-addr <hôte>:21400` (ou `CREAMOTE_RELAY_ADDR`, avec un nom qui pointe directement sur le serveur et non sur le reverse proxy) pour que la console affiche la bonne commande d'enrôlement des machines, et `--trust-forwarded-for` quand l'API est derrière le reverse proxy (la limitation des tentatives de connexion par adresse IP utilise alors `X-Forwarded-For`). Activez la double authentification sur les comptes d'administration depuis « Mon compte » dans la console : application d'authentification (TOTP) ou clés de sécurité WebAuthn (YubiKey, Windows Hello, Touch ID…). Les clés exigent `--public-url https://admin.example.org` : elles sont liées à ce domaine et ne fonctionnent que si la console est ouverte par cette adresse.
 
 SSO d'entreprise (Keycloak, Entra ID, Google Workspace, Authentik…) : déclarez un client OIDC « confidentiel » avec l'URL de retour `https://admin.example.org/api/v1/auth/oidc/callback`, puis lancez le serveur avec `--public-url https://admin.example.org --oidc-issuer <URL de l'émetteur> --oidc-client-id <id> --oidc-name "Nom affiché"` et le secret dans `CREAMOTE_OIDC_CLIENT_SECRET`. Les comptes doivent exister dans Creamote avec la même adresse e-mail (voir [docs/api.md](../docs/api.md)).

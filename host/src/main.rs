@@ -38,7 +38,7 @@ use creamote_proto::permissions::Permissions;
 use creamote_session::creamote_transfer::clipboard::{ClipboardBackend, NativeClipboard};
 use creamote_session::creamote_transfer::files::AcceptPolicy;
 use creamote_session::host::{self, Media, Policy};
-use creamote_session::{FilesConfig, Sharing};
+use creamote_session::{FilesConfig, Sharing, TerminalConfig};
 
 #[derive(Parser)]
 #[command(version, about = "Host Creamote")]
@@ -82,6 +82,14 @@ struct Args {
     /// Refuse le transfert de fichiers.
     #[arg(long)]
     no_files: bool,
+    /// Refuse le terminal distant (shell ouvert depuis la console web ou un
+    /// viewer).
+    #[arg(long)]
+    no_terminal: bool,
+    /// Refuse l'explorateur de fichiers (parcourir et modifier les fichiers
+    /// de cette machine à distance).
+    #[arg(long)]
+    no_file_explorer: bool,
     /// Dossier des fichiers reçus (par défaut, `Téléchargements/Creamote`
     /// de l'utilisateur).
     #[arg(long)]
@@ -143,6 +151,10 @@ struct ConfigureArgs {
     #[arg(long)]
     file_transfer: Option<String>,
     #[arg(long)]
+    terminal: Option<String>,
+    #[arg(long)]
+    file_explorer: Option<String>,
+    #[arg(long)]
     auto_update: Option<String>,
     #[arg(long)]
     update_url: Option<String>,
@@ -157,7 +169,7 @@ impl ConfigureArgs {
             Some(path) => config::package_options(path)?,
             None => Vec::new(),
         };
-        let fields: [(&'static str, &Option<String>); 9] = [
+        let fields: [(&'static str, &Option<String>); 11] = [
             ("server", &self.server),
             ("server_pin", &self.server_pin),
             ("enroll_token", &self.enroll_token),
@@ -165,6 +177,8 @@ impl ConfigureArgs {
             ("relay_only", &self.relay_only),
             ("clipboard", &self.clipboard),
             ("file_transfer", &self.file_transfer),
+            ("terminal", &self.terminal),
+            ("file_explorer", &self.file_explorer),
             ("auto_update", &self.auto_update),
             ("update_url", &self.update_url),
         ];
@@ -210,6 +224,8 @@ struct Settings {
     relay_only: bool,
     clipboard: bool,
     files_dir: Option<PathBuf>,
+    terminal: bool,
+    file_explorer: bool,
     service: bool,
 }
 
@@ -255,6 +271,8 @@ impl Settings {
             relay_only: args.relay_only || cfg.relay_only.unwrap_or(false),
             clipboard: !args.no_clipboard && cfg.clipboard.unwrap_or(true),
             files_dir: files.then(|| files_dir.unwrap_or_else(|| default_files_dir(args.service))),
+            terminal: !args.no_terminal && cfg.terminal.unwrap_or(true),
+            file_explorer: !args.no_file_explorer && cfg.file_explorer.unwrap_or(true),
             service: args.service,
         })
     }
@@ -506,6 +524,8 @@ async fn connect_and_serve(
         unattended_dev: settings.unattended_dev,
         clipboard: settings.clipboard,
         files_dir: settings.files_dir.clone(),
+        terminal: settings.terminal,
+        file_explorer: settings.file_explorer,
     };
     serve(rv, addr, ctx).await
 }
@@ -518,6 +538,8 @@ struct Ctx {
     unattended_dev: bool,
     clipboard: bool,
     files_dir: Option<PathBuf>,
+    terminal: bool,
+    file_explorer: bool,
 }
 
 impl Ctx {
@@ -543,6 +565,8 @@ impl Ctx {
                 policy: AcceptPolicy::AcceptAll,
                 events: None,
             }),
+            terminal: self.terminal.then(TerminalConfig::default),
+            explorer: self.file_explorer,
         }
     }
 }

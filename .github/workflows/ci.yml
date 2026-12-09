@@ -41,6 +41,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libpipewire-0.3-dev libclang-dev
       - run: cargo clippy --workspace --all-targets --locked
+      - name: clippy du viewer WebAssembly de la console
+        if: runner.os == 'Linux'
+        run: cargo clippy --locked -p creamote-web --target wasm32-unknown-unknown --target-dir target/web
+        env:
+          RUSTFLAGS: -D warnings --cfg getrandom_backend="custom"
       - run: cargo test --workspace --locked
 
   nat-lab:

@@ -5,6 +5,8 @@
 // utilisateurs ne peuvent pas injecter de HTML. Le jeton d'API est gardé dans
 // sessionStorage : il disparaît à la fermeture de l'onglet.
 
+import { MODES, remoteView } from "./remote.js";
+
 const TOKEN_KEY = "creamote.token";
 
 const PERMISSIONS = [
@@ -16,6 +18,8 @@ const PERMISSIONS = [
   ["manage_devices", "Gérer les machines et parcs"],
   ["manage_access", "Gérer les accès"],
   ["view_audit", "Voir l'audit"],
+  ["terminal", "Terminal distant"],
+  ["file_explorer", "Explorateur de fichiers"],
 ];
 const PERM_LABEL = Object.fromEntries(PERMISSIONS);
 
@@ -55,6 +59,7 @@ const ACTIONS = {
   "device.update": "Machine modifiée",
   "device.delete": "Machine retirée",
   "ticket.issue": "Ticket de session émis",
+  "session.open": "Session ouverte depuis la console",
 };
 
 // ------------------------------------------------------------------ outils
@@ -140,9 +145,25 @@ function ago(secs) {
   return `il y a ${Math.round(d / 86400)} j`;
 }
 
+// Au-delà de PERM_VISIBLE permissions, les suivantes sont repliées derrière « Plus ».
+const PERM_VISIBLE = 3;
+
 function permPills(perms) {
   if (!perms?.length) return h("span", { class: "muted" }, "aucune");
-  return perms.map((p) => h("span", { class: "pill", title: p }, PERM_LABEL[p] || p));
+  const pills = perms.map((p) => h("span", { class: "pill", title: p }, PERM_LABEL[p] || p));
+  // Un seul pill de plus ne vaut pas un bouton.
+  if (pills.length <= PERM_VISIBLE + 1) return pills;
+  const extra = pills.slice(PERM_VISIBLE);
+  const closed = `Plus (+${extra.length})`;
+  for (const p of extra) p.hidden = true;
+  const more = h("button", { type: "button", class: "link more", "aria-expanded": "false" }, closed);
+  more.addEventListener("click", () => {
+    const open = more.getAttribute("aria-expanded") !== "true";
+    for (const p of extra) p.hidden = !open;
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "Moins" : closed;
+  });
+  return h("span", { class: "perm-list" }, pills, more);
 }
 
 function table(headers, rows, empty) {
@@ -159,7 +180,7 @@ function select(name, options, attrs = {}) {
 }
 
 /// Bouton de suppression en deux temps (pas de boîte de dialogue bloquante).
-function dangerButton(label, action) {
+function dangerButton(label, action, options) {
   const b = h("button", { class: "danger", type: "button" }, label);
   let armed = false;
   let timer;
@@ -173,7 +194,8 @@ function dangerButton(label, action) {
     }
     clearTimeout(timer);
     b.disabled = true;
-    await run(action);
+    await run(action, options);
+    b.disabled = false;
   });
   return b;
 }
@@ -731,19 +753,25 @@ async function devicesTab(ctx) {
         " ",
         dangerButton("Retirer", () => del(`${base}/devices/${d.id}`)));
     }
+    const connect = h("td", { class: "actions nowrap" }, MODES
+      .filter(([, , perm]) => d.permissions.includes(perm))
+      .map(([mode, label]) => d.online
+        ? h("a", { class: "button", href: `#/e/${encodeURIComponent(ctx.eid)}/connect/${encodeURIComponent(d.id)}/${mode}` }, label)
+        : h("button", { type: "button", disabled: true, title: "Machine hors ligne" }, label)));
     return [
       nameCell,
       h("td", { class: "nowrap" }, h("code", {}, d.device_id)),
       fleetName[d.fleet_id] || "—",
       h("td", { class: "nowrap" }, h("span", { class: `dot ${d.online ? "on" : ""}` }), d.online ? "en ligne" : ago(d.last_seen)),
       permPills(d.permissions),
+      connect,
       actions,
     ];
   });
 
   const server = info.server_address || "<adresse-du-serveur>:21400";
   return [
-    table(["Machine", "ID", "Parc", "État", "Vos permissions", ""], rows,
+    table(["Machine", "ID", "Parc", "État", "Vos permissions", "Se connecter", ""], rows,
       "Aucune machine visible. Enrôlez-en une avec un jeton ci-dessous."),
     managedFleets.length === 0
       ? (ctx.can("manage_devices") ? [h("h2", {}, "Enrôler des machines"), h("p", { class: "empty" }, "Créez d'abord un parc (onglet Parcs).")] : null)
@@ -1058,9 +1086,22 @@ async function auditTab({ base }) {
 const app = () => document.getElementById("app");
 let renderSeq = 0;
 
+/// Session ouverte vers une machine (une seule à la fois, fermée en quittant
+/// la vue).
+let activeRemote = null;
+
+async function connectView(eid, did, mode) {
+  const device = await get(`/entities/${encodeURIComponent(eid)}/devices/${encodeURIComponent(did)}`);
+  return remoteView({ h, post, dangerButton, flash, me: state.me }, { eid, did, mode, device });
+}
+
 async function render() {
   const seq = ++renderSeq;
   const parts = route();
+  if (activeRemote) {
+    activeRemote.dispose();
+    activeRemote = null;
+  }
   if (parts[0] === "oidc" && parts[1]) { await finishOidc(parts[1]); return; }
   if (parts[0] === "oidc-error") {
     history.replaceState(null, "", "#/login");
@@ -1079,6 +1120,14 @@ async function render() {
   if (parts[0] === "login") { location.hash = "#/"; return; }
   try {
     if (!state.me) await loadMe();
+    if (parts[0] === "e" && parts[2] === "connect" && parts[3]) {
+      const rv = await connectView(parts[1], parts[3], parts[4] || "terminal");
+      if (seq !== renderSeq) return;
+      activeRemote = rv;
+      app().replaceChildren(h("div", { id: "flash", class: "remote-flash" }), rv.element);
+      await rv.mount();
+      return;
+    }
     let content;
     if (parts[0] === "users") content = await usersView();
     else if (parts[0] === "account") content = await accountView();

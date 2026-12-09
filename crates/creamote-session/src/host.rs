@@ -234,12 +234,15 @@ where
     let requested = from_proto(hello.requested.as_ref());
     let supported = SUPPORTED | sharing.permissions();
     let mut granted = intersect(intersect(policy.allowed, requested), supported);
-    if !granted.contains(Permissions::VIEW) {
-        send(
-            &mut tx,
-            end(EndReason::Forbidden, "affichage de l'écran non autorisé"),
-        )
-        .await?;
+    // Une session sert à voir l'écran, à ouvrir un terminal ou à parcourir
+    // les fichiers : au moins l'une de ces permissions.
+    if !granted.intersects(Permissions::SESSION) {
+        let message = if requested.contains(Permissions::VIEW) {
+            "affichage de l'écran non autorisé"
+        } else {
+            "fonction non autorisée ou non proposée par ce poste"
+        };
+        send(&mut tx, end(EndReason::Forbidden, message)).await?;
         return Err(SessionError::Ended {
             reason: EndReason::Forbidden,
             message: String::new(),
@@ -262,11 +265,11 @@ where
         .await;
         let (reason, msg) = match answer {
             Ok(Ok(Consent::Control)) => (None, ""),
-            Ok(Ok(Consent::ViewOnly)) => {
+            Ok(Ok(Consent::ViewOnly)) if granted.contains(Permissions::VIEW) => {
                 granted = Permissions::VIEW;
                 (None, "")
             }
-            Ok(Ok(Consent::Deny)) | Ok(Err(_)) => (
+            Ok(Ok(Consent::Deny | Consent::ViewOnly)) | Ok(Err(_)) => (
                 Some(EndReason::Declined),
                 "l'utilisateur du poste a refusé la connexion",
             ),
@@ -284,11 +287,15 @@ where
         }
     }
 
-    let displays = {
+    // Terminal ou fichiers seuls : pas d'écran (le poste peut ne pas en
+    // avoir).
+    let displays = if granted.contains(Permissions::VIEW) {
         let f = media.displays.clone();
         tokio::task::spawn_blocking(move || f())
             .await
             .map_err(|_| SessionError::Protocol("énumération des écrans interrompue"))?
+    } else {
+        Ok(Vec::new())
     };
     let displays = match displays {
         Ok(d) => d,
@@ -323,11 +330,14 @@ where
     });
 
     let control = granted.contains(Permissions::CONTROL);
-    let display_watch = tokio::spawn(watch_displays(
-        media.clone(),
-        displays.clone(),
-        out_tx.clone(),
-    ));
+    let view = granted.contains(Permissions::VIEW);
+    let display_watch = view.then(|| {
+        tokio::spawn(watch_displays(
+            media.clone(),
+            displays.clone(),
+            out_tx.clone(),
+        ))
+    });
     let mut active = Active::start(sharing, granted, out_tx.clone());
     let mut stream: Option<Stream> = None;
     let result = loop {
@@ -340,7 +350,7 @@ where
             continue;
         };
         match msg {
-            Kind::VideoConfig(req) => {
+            Kind::VideoConfig(req) if view => {
                 if let Some(s) = stream.take() {
                     s.stop();
                 }
@@ -383,7 +393,9 @@ where
     if let Some(s) = stream.take() {
         s.stop();
     }
-    display_watch.abort();
+    if let Some(w) = display_watch {
+        w.abort();
+    }
     drop(active);
     drop(out_tx);
     let _ = writer.await;

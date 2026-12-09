@@ -57,7 +57,25 @@ fn remote_identity(hs: &HandshakeState, payload: &[u8]) -> Result<PublicIdentity
 /// Côté qui ouvre la session (le viewer).
 pub struct Initiator<'a> {
     hs: HandshakeState,
-    local: &'a DeviceIdentity,
+    /// Identité jointe au troisième message.
+    payload: [u8; IDENTITY_PAYLOAD_LEN],
+    _local: std::marker::PhantomData<&'a DeviceIdentity>,
+}
+
+impl Initiator<'static> {
+    /// Comme [`Initiator::start`], sans lier l'état du handshake à
+    /// l'emprunt de l'identité (l'état garde ce qu'il lui faut).
+    pub fn start_detached(local: &DeviceIdentity) -> Result<(Self, Vec<u8>), CryptoError> {
+        let (i, msg1) = Initiator::start(local)?;
+        Ok((
+            Initiator {
+                hs: i.hs,
+                payload: i.payload,
+                _local: std::marker::PhantomData,
+            },
+            msg1,
+        ))
+    }
 }
 
 impl<'a> Initiator<'a> {
@@ -69,7 +87,14 @@ impl<'a> Initiator<'a> {
         let mut buf = vec![0u8; MAX_NOISE_MSG_LEN];
         let n = hs.write_message(&[], &mut buf)?;
         buf.truncate(n);
-        Ok((Self { hs, local }, buf))
+        Ok((
+            Self {
+                hs,
+                payload: identity_payload(local),
+                _local: std::marker::PhantomData,
+            },
+            buf,
+        ))
     }
 
     /// Traite la réponse du répondeur. Retourne la session prête, le dernier
@@ -83,9 +108,7 @@ impl<'a> Initiator<'a> {
         let remote = remote_identity(&self.hs, &payload[..n])?;
 
         let mut msg3 = vec![0u8; MAX_NOISE_MSG_LEN];
-        let n = self
-            .hs
-            .write_message(&identity_payload(self.local), &mut msg3)?;
+        let n = self.hs.write_message(&self.payload, &mut msg3)?;
         msg3.truncate(n);
         Ok((SecureSession::new(self.hs)?, msg3, remote))
     }

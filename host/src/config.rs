@@ -12,6 +12,9 @@
 //! relay_only = false
 //! clipboard = true
 //! file_transfer = true
+//! # Terminal distant et explorateur de fichiers (console web).
+//! terminal = true
+//! file_explorer = true
 //! auto_update = true
 //! ```
 
@@ -31,6 +34,8 @@ pub struct HostConfig {
     pub clipboard: Option<bool>,
     pub file_transfer: Option<bool>,
     pub files_dir: Option<PathBuf>,
+    pub terminal: Option<bool>,
+    pub file_explorer: Option<bool>,
     /// Mise à jour automatique (activée par défaut si une clé est connue).
     pub auto_update: Option<bool>,
     /// Manifeste de mise à jour (miroir interne, par exemple).
@@ -69,6 +74,8 @@ impl HostConfig {
                 "clipboard" => c.clipboard = flag()?,
                 "file_transfer" => c.file_transfer = flag()?,
                 "files_dir" => c.files_dir = text().map(PathBuf::from),
+                "terminal" => c.terminal = flag()?,
+                "file_explorer" => c.file_explorer = flag()?,
                 "auto_update" => c.auto_update = flag()?,
                 "update_url" => c.update_url = text(),
                 "update_pubkey" => c.update_pubkey = text(),
@@ -254,6 +261,7 @@ mod tests {
              enroll_token =\n\
              relay_only = oui\n\
              clipboard = false\n\
+             terminal = non\n\
              inconnue = 1\n",
         )
         .unwrap();
@@ -262,6 +270,8 @@ mod tests {
         assert_eq!(c.enroll_token, None);
         assert_eq!(c.relay_only, Some(true));
         assert_eq!(c.clipboard, Some(false));
+        assert_eq!(c.terminal, Some(false));
+        assert_eq!(c.file_explorer, None);
         assert_eq!(c.file_transfer, None);
     }
 

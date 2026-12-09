@@ -527,6 +527,7 @@ async fn session(
             policy: AcceptPolicy::AcceptAll,
             events: None,
         }),
+        ..Default::default()
     };
     let mut media = media(ctx);
     if !direct {

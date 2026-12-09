@@ -15,6 +15,7 @@ mod deploy;
 mod device;
 mod entity;
 mod keys;
+mod relay;
 mod sso;
 
 use std::sync::Arc;
@@ -43,6 +44,47 @@ use crate::rbac::{self, FleetTree, Grant, Permissions, Target};
 /// Indique si la machine de clé publique donnée est connectée au rendezvous.
 pub type Online = Arc<dyn Fn(&[u8; 32]) -> bool + Send + Sync>;
 
+/// Demande de session pour un navigateur (console web).
+pub struct BrowserRequest {
+    /// ID court de la machine.
+    pub target_device_id: String,
+    /// Identité éphémère du navigateur.
+    pub viewer: creamote_proto::common::v1::DeviceIdentity,
+    /// Ticket signé pour cette identité.
+    pub ticket: Vec<u8>,
+    pub client_ip: Option<IpAddr>,
+}
+
+/// Session acceptée par le host : de quoi rejoindre le relay.
+pub struct BrowserGrant {
+    pub session_id: Vec<u8>,
+    pub relay_token: Vec<u8>,
+    pub expires_in_seconds: u32,
+}
+
+pub type GatewayFuture<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<BrowserGrant, creamote_net::RejectReason>>
+            + Send
+            + 'a,
+    >,
+>;
+
+/// Rendezvous et relay vus de l'API : sessions ouvertes par la console web.
+pub trait Gateway: Send + Sync {
+    /// Transmet l'offre au host et attend sa réponse.
+    fn connect(&self, req: BrowserRequest) -> GatewayFuture<'_>;
+    /// Présente le côté navigateur d'une session relay ; `false` si la
+    /// session ou le jeton est inconnu ou expiré.
+    fn join(
+        &self,
+        session_id: &[u8],
+        token: &[u8],
+        read: Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+        write: Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+    ) -> bool;
+}
+
 /// Ce que l'API sait du serveur QUIC qu'elle accompagne.
 #[derive(Clone)]
 pub struct Services {
@@ -66,6 +108,8 @@ pub struct Services {
     /// Dossier des fichiers de la release à personnaliser (packages de
     /// déploiement).
     pub packages_dir: Option<PathBuf>,
+    /// Sessions depuis la console (absent : API seule, sans rendezvous).
+    pub gateway: Option<Arc<dyn Gateway>>,
 }
 
 impl Services {
@@ -82,6 +126,7 @@ impl Services {
             webauthn: None,
             public_url: None,
             packages_dir: None,
+            gateway: None,
         }
     }
 }
@@ -102,6 +147,7 @@ pub struct AppState {
     pub packages_dir: Option<PathBuf>,
     /// Liens publics de téléchargement, par adresse IP.
     pub download_limiter: Arc<WindowLimiter>,
+    pub gateway: Option<Arc<dyn Gateway>>,
 }
 
 /// Téléchargements publics (pages et fichiers) par adresse IP et par minute.
@@ -209,6 +255,11 @@ pub fn router(db: Db, services: Services) -> Router {
                 .patch(device::update)
                 .delete(device::remove),
         )
+        .route(
+            "/entities/{eid}/devices/{did}/sessions",
+            post(device::open_session),
+        )
+        .route("/relay", get(relay::websocket))
         .route("/tickets", post(device::issue_ticket))
         .route("/server-info", get(server_info));
     let state = AppState {
@@ -227,6 +278,7 @@ pub fn router(db: Db, services: Services) -> Router {
             DOWNLOADS_PER_MINUTE,
             Duration::from_secs(60),
         )),
+        gateway: services.gateway,
     };
     Router::new()
         .nest(
