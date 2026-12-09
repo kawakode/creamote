@@ -147,7 +147,12 @@ async fn run(
                 if let Some(t) = terms.get_mut(&id) {
                     t.exit_code = Some(code);
                     t.input = None;
-                    t.master = None;
+                    // Sous Windows, fermer la console (ClosePseudoConsole)
+                    // termine la lecture, mais peut bloquer le temps que la
+                    // sortie soit vidée : hors de l'exécuteur.
+                    if let Some(master) = t.master.take() {
+                        tokio::task::spawn_blocking(move || drop(master));
+                    }
                 }
                 finish(&mut terms, id, &out).await;
             }

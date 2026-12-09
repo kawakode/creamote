@@ -117,6 +117,26 @@ async fn terminal_runs_shell_without_screen() {
     };
     assert_eq!(o.terminal_id, 1);
 
+    // ConPTY (Windows) demande la position du curseur au démarrage et
+    // n'avance pas sans réponse : xterm.js la donne dans la console.
+    let mut output = Vec::new();
+    if cfg!(windows) {
+        while !output.windows(4).any(|w| w == b"\x1b[6n") {
+            match recv(&mut rx).await {
+                Kind::TerminalData(d) => output.extend(d.data),
+                other => panic!("message inattendu : {other:?}"),
+            }
+        }
+        send(
+            &mut tx,
+            Kind::TerminalData(pb::TerminalData {
+                terminal_id: 1,
+                data: b"\x1b[1;1R".to_vec(),
+            }),
+        )
+        .await;
+    }
+
     let cmd: &[u8] = if cfg!(windows) {
         b"echo creamote-$((6*7))\r\nexit 3\r\n"
     } else {
@@ -130,7 +150,6 @@ async fn terminal_runs_shell_without_screen() {
         }),
     )
     .await;
-    let mut output = Vec::new();
     let close = loop {
         match recv(&mut rx).await {
             Kind::TerminalData(d) => output.extend(d.data),
@@ -139,10 +158,12 @@ async fn terminal_runs_shell_without_screen() {
         }
     };
     let text = String::from_utf8_lossy(&output);
+    // Sous Windows, ConPTY redessine l'écran : seul le code de sortie
+    // (commande bien exécutée) est vérifié.
     if cfg!(not(windows)) {
         assert!(text.contains("creamote-42"), "sortie : {text:?}");
-        assert_eq!(close.exit_code, 3);
     }
+    assert_eq!(close.exit_code, 3, "sortie : {text:?}");
     assert_eq!(close.terminal_id, 1);
 
     // Message d'une fonction non accordée : ignoré.
