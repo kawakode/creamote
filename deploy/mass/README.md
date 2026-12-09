@@ -2,6 +2,8 @@
 
 Le host s'installe avec le paquet de chaque système ([docs/release.md](../../docs/release.md)) puis lit `host.conf`. Avec un **jeton d'enrôlement à usages multiples** créé dans la console (onglet Machines : nombre de machines et validité), chaque machine rejoint le parc à son premier démarrage, sous son nom réseau. La console affiche les commandes ci-dessous, prêtes à copier, à la création du jeton.
 
+Plus simple encore : l'onglet **Déploiement** de la console crée un **package de déploiement**, un lien public vers des installeurs déjà configurés pour un parc (MSI, pkg, script Linux), avec les commandes silencieuses correspondantes (`msiexec /i <lien>/….msi /qn`, `installer -pkg`, `curl … | sudo sh`). Voir [deploy/README.md](../README.md#packages-de-déploiement-installeurs-préconfigurés).
+
 Le jeton n'est utile qu'une fois par machine : une fois enrôlé, le host garde son enrôlement (fichier `enrollment`) et ignore le jeton. Limitez le nombre d'usages et la validité au déploiement prévu, et révoquez-le ensuite.
 
 ## Windows : MSI

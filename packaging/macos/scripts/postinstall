@@ -1,8 +1,13 @@
 #!/bin/sh
-# Rend la commande creamote-host accessible dans le PATH, installe l'agent
-# launchd (toutes les sessions) et le démarre pour l'utilisateur connecté.
+# Rend la commande creamote-host accessible dans le PATH, reprend la
+# configuration embarquée par le serveur (package de déploiement généré par
+# la console : $1 est le chemin du paquet), installe l'agent launchd (toutes
+# les sessions) et le démarre pour l'utilisateur connecté.
 BIN="/Library/Application Support/Creamote/creamote-host"
 mkdir -p /usr/local/bin
 ln -sf "$BIN" /usr/local/bin/creamote-host
+if [ -n "${1:-}" ] && [ -f "$1" ]; then
+    "$BIN" configure --from-package "$1" || echo "configuration embarquée ignorée" >&2
+fi
 "$BIN" service install
 exit 0

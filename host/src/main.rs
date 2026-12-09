@@ -131,6 +131,11 @@ enum Command {
 
 #[derive(clap::Args)]
 struct ConfigureArgs {
+    /// Reprend la configuration embarquée dans ce paquet par le serveur
+    /// (package de déploiement généré par la console) ; les autres options
+    /// ont priorité. Sans configuration embarquée, ne change rien.
+    #[arg(long)]
+    from_package: Option<PathBuf>,
     #[arg(long)]
     server: Option<String>,
     #[arg(long)]
@@ -160,10 +165,10 @@ impl ConfigureArgs {
         fn set(v: &Option<String>) -> Option<&str> {
             v.as_deref().map(str::trim).filter(|v| !v.is_empty())
         }
-        if let Some(pin) = set(&self.server_pin) {
-            pin.parse::<ServerPin>()
-                .map_err(|e| anyhow::anyhow!("empreinte du serveur invalide : {e}"))?;
-        }
+        let mut values = match &self.from_package {
+            Some(path) => config::package_options(path)?,
+            None => Vec::new(),
+        };
         let fields: [(&'static str, &Option<String>); 11] = [
             ("server", &self.server),
             ("server_pin", &self.server_pin),
@@ -177,10 +182,18 @@ impl ConfigureArgs {
             ("auto_update", &self.auto_update),
             ("update_url", &self.update_url),
         ];
-        Ok(fields
+        for (k, v) in fields
             .into_iter()
             .filter_map(|(k, v)| set(v).map(|v| (k, v.replace(['\r', '\n'], " "))))
-            .collect())
+        {
+            values.retain(|(name, _)| *name != k);
+            values.push((k, v));
+        }
+        if let Some((_, pin)) = values.iter().find(|(k, _)| *k == "server_pin") {
+            pin.parse::<ServerPin>()
+                .map_err(|e| anyhow::anyhow!("empreinte du serveur invalide : {e}"))?;
+        }
+        Ok(values)
     }
 }
 
@@ -273,6 +286,10 @@ fn main() -> anyhow::Result<()> {
             .clone()
             .unwrap_or_else(config::system_config_file);
         let values = c.values()?;
+        if values.is_empty() {
+            println!("aucune option à écrire");
+            return Ok(());
+        }
         #[cfg(windows)]
         if args.config.is_none() {
             // Avant le premier démarrage du service : le dossier contiendra

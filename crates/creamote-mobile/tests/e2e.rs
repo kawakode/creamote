@@ -145,6 +145,7 @@ fn android_host_and_viewer_over_a_real_server() {
             trust_forwarded_for: false,
             oidc: None,
             public_url: None,
+            packages_dir: None,
         }))
         .unwrap();
     let server_config = ServerConfig {

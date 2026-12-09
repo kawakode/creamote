@@ -115,7 +115,8 @@ pub async fn list_tokens(
     let access = st.access(&user, &eid).await?;
     let rows = sqlx::query(
         "SELECT id, fleet_id, created_by, created_at, expires_at, uses_left FROM enrollment_tokens \
-         WHERE entity_id = $1 AND expires_at > $2 AND uses_left > 0 ORDER BY created_at",
+         WHERE entity_id = $1 AND expires_at > $2 AND uses_left > 0 \
+         AND id NOT IN (SELECT token_id FROM deploy_packages) ORDER BY created_at",
     )
     .bind(&eid)
     .bind(now())

@@ -26,6 +26,7 @@ async fn start(policy: Policy) -> (Server, SocketAddr, ServerPin) {
         trust_forwarded_for: false,
         oidc: None,
         public_url: None,
+        packages_dir: None,
     })
     .await
     .unwrap();

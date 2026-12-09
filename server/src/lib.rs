@@ -23,6 +23,7 @@ mod gateway;
 pub mod limiter;
 pub mod metrics;
 pub mod oidc;
+pub mod packages;
 pub mod ratelimit;
 pub mod rbac;
 pub mod totp;
@@ -158,6 +159,9 @@ pub struct Config {
     /// ne sont utilisables que si l'API écoute sur une adresse locale
     /// (console ouverte sur `http://localhost:<port>`).
     pub public_url: Option<String>,
+    /// Fichiers de la release que le serveur personnalise (packages de
+    /// déploiement) ; `None` = `<data_dir>/packages`.
+    pub packages_dir: Option<PathBuf>,
 }
 
 /// Serveur démarré.
@@ -255,6 +259,11 @@ impl Server {
                             None => None,
                         },
                         webauthn: rp.map(|rp| Arc::new(webauthn::WebAuthn::new(rp))),
+                        public_url: config.public_url.clone(),
+                        packages_dir: config
+                            .packages_dir
+                            .clone()
+                            .or_else(|| config.data_dir.as_ref().map(|d| d.join("packages"))),
                         gateway: Some(gateway),
                     },
                 );

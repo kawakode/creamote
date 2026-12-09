@@ -10,6 +10,7 @@ members = [
     "crates/creamote-session",
     "crates/creamote-transfer",
     "crates/creamote-mobile",
+    "crates/creamote-tag",
     "crates/creamote-web",
     "server",
     "host",
@@ -36,6 +37,7 @@ creamote-capture = { path = "crates/creamote-capture", default-features = false 
 creamote-codec = { path = "crates/creamote-codec" }
 creamote-input = { path = "crates/creamote-input", default-features = false }
 creamote-session = { path = "crates/creamote-session" }
+creamote-tag = { path = "crates/creamote-tag" }
 prost = "0.14"
 prost-build = "0.14"
 protox = "0.10"

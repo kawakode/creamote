@@ -11,6 +11,7 @@
 mod account;
 mod book;
 mod console;
+mod deploy;
 mod device;
 mod entity;
 mod keys;
@@ -26,11 +27,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::extract::ConnectInfo;
 use creamote_crypto::DeviceIdentity;
 
 use crate::limiter::{Limits, LoginLimiter};
+use crate::ratelimit::WindowLimiter;
 use serde::Serialize;
 use sqlx::Row;
 
@@ -99,6 +103,11 @@ pub struct Services {
     pub oidc: Option<Arc<crate::oidc::Oidc>>,
     /// Clés de sécurité WebAuthn, si le domaine de la console est connu.
     pub webauthn: Option<Arc<crate::webauthn::WebAuthn>>,
+    /// URL publique de la console : liens de téléchargement complets.
+    pub public_url: Option<String>,
+    /// Dossier des fichiers de la release à personnaliser (packages de
+    /// déploiement).
+    pub packages_dir: Option<PathBuf>,
     /// Sessions depuis la console (absent : API seule, sans rendezvous).
     pub gateway: Option<Arc<dyn Gateway>>,
 }
@@ -115,6 +124,8 @@ impl Services {
             login_limits: Limits::default(),
             oidc: None,
             webauthn: None,
+            public_url: None,
+            packages_dir: None,
             gateway: None,
         }
     }
@@ -132,8 +143,15 @@ pub struct AppState {
     pub limiter: Arc<LoginLimiter>,
     pub oidc: Option<Arc<crate::oidc::Oidc>>,
     pub webauthn: Option<Arc<crate::webauthn::WebAuthn>>,
+    pub public_url: Option<String>,
+    pub packages_dir: Option<PathBuf>,
+    /// Liens publics de téléchargement, par adresse IP.
+    pub download_limiter: Arc<WindowLimiter>,
     pub gateway: Option<Arc<dyn Gateway>>,
 }
+
+/// Téléchargements publics (pages et fichiers) par adresse IP et par minute.
+const DOWNLOADS_PER_MINUTE: u32 = 30;
 
 /// API (`/api/v1`) et console web d'administration (`/`).
 pub fn router(db: Db, services: Services) -> Router {
@@ -222,6 +240,14 @@ pub fn router(db: Db, services: Services) -> Router {
             "/entities/{eid}/enrollment-tokens/{tid}",
             delete(device::delete_token),
         )
+        .route(
+            "/entities/{eid}/deploy-packages",
+            get(deploy::list).post(deploy::create),
+        )
+        .route(
+            "/entities/{eid}/deploy-packages/{pid}",
+            delete(deploy::remove),
+        )
         .route("/entities/{eid}/devices", get(device::list))
         .route(
             "/entities/{eid}/devices/{did}",
@@ -246,6 +272,12 @@ pub fn router(db: Db, services: Services) -> Router {
         limiter: Arc::new(LoginLimiter::new(services.login_limits)),
         oidc: services.oidc,
         webauthn: services.webauthn,
+        public_url: services.public_url,
+        packages_dir: services.packages_dir,
+        download_limiter: Arc::new(WindowLimiter::new(
+            DOWNLOADS_PER_MINUTE,
+            Duration::from_secs(60),
+        )),
         gateway: services.gateway,
     };
     Router::new()
@@ -253,6 +285,8 @@ pub fn router(db: Db, services: Services) -> Router {
             "/api/v1",
             api.layer(axum::middleware::map_response(api_headers)),
         )
+        .route("/dl/{link}", get(deploy::public_page))
+        .route("/dl/{link}/{file}", get(deploy::public_file))
         .merge(console::router())
         .with_state(state)
 }

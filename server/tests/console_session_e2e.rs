@@ -46,6 +46,7 @@ impl Env {
             trust_forwarded_for: false,
             oidc: None,
             public_url: None,
+            packages_dir: None,
         })
         .await
         .unwrap();
