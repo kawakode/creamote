@@ -1,3 +1,5 @@
 [toolchain]
 channel = "stable"
 components = ["rustfmt", "clippy"]
+# Viewer WebAssembly de la console web (compilé par server/build.rs).
+targets = ["wasm32-unknown-unknown"]

@@ -19,6 +19,7 @@
 pub mod api;
 pub mod auth;
 pub mod db;
+mod gateway;
 pub mod limiter;
 pub mod metrics;
 pub mod oidc;
@@ -44,6 +45,7 @@ use creamote_proto::rendezvous::v1::{
 };
 use quinn::{RecvStream, SendStream};
 use rand_core::{OsRng, RngCore};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
@@ -52,7 +54,11 @@ use ratelimit::{IpCounts, IpGuard};
 
 type SessionId = [u8; 16];
 type Token = [u8; 32];
-type Pipe = (RecvStream, SendStream);
+/// Un côté d'une session relay : flux QUIC d'un pair, ou WebSocket d'un
+/// navigateur (console web) ramené à un flux d'octets.
+type BoxRead = Box<dyn AsyncRead + Unpin + Send>;
+type BoxWrite = Box<dyn AsyncWrite + Unpin + Send>;
+type Pipe = (BoxRead, BoxWrite);
 
 /// Délai pour envoyer le premier message d'un flux.
 const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -221,6 +227,7 @@ impl Server {
                 let local = listener.local_addr()?;
                 let st = state.clone();
                 let online: api::Online = Arc::new(move |key: &[u8; 32]| st.is_online(key));
+                let gateway: Arc<dyn api::Gateway> = Arc::new(gateway::Browser(state.clone()));
                 let rp = match &config.public_url {
                     Some(url) => Some(
                         webauthn::RelyingParty::from_url(url).map_err(|e| anyhow::anyhow!(e))?,
@@ -248,6 +255,7 @@ impl Server {
                             None => None,
                         },
                         webauthn: rp.map(|rp| Arc::new(webauthn::WebAuthn::new(rp))),
+                        gateway: Some(gateway),
                     },
                 );
                 let task = tokio::spawn(async move {
@@ -544,7 +552,8 @@ async fn control_stream(
     while let Ok(Some(m)) = frame::read_msg::<_, RendezvousMessage>(&mut recv).await {
         match m.kind {
             Some(Kind::ConnectRequest(req)) => {
-                handle_request(&state, &identity, &conn, &addrs, &tx, req);
+                let ip = conn.remote_address().ip();
+                handle_request(&state, &identity, ip, &addrs, &tx, req);
             }
             Some(Kind::ConnectAnswer(ans)) => handle_answer(&state, device_id, &tx, ans),
             Some(Kind::EnrollRequest(req)) => {
@@ -664,16 +673,18 @@ async fn handle_enroll(
     }
 }
 
+/// Demande de session d'un viewer : transmise au host s'il est en ligne.
+/// La réponse (`RelayGrant` ou `ConnectRejected`) part sur `viewer_tx`.
 fn handle_request(
     state: &State,
     viewer: &PublicIdentity,
-    conn: &quinn::Connection,
+    viewer_ip: IpAddr,
     viewer_addrs: &[String],
     viewer_tx: &mpsc::Sender<RendezvousMessage>,
     req: ConnectRequest,
 ) {
     Metrics::inc(&state.metrics.connect_requests_total);
-    if !state.requests.allow(conn.remote_address().ip()) {
+    if !state.requests.allow(viewer_ip) {
         Metrics::inc(&state.metrics.connect_requests_rate_limited_total);
         return reject(viewer_tx, req.request_id, RejectReason::RateLimited);
     }
@@ -699,7 +710,7 @@ fn handle_request(
             session_id,
             Pending {
                 host: target,
-                viewer_ip: conn.remote_address().ip(),
+                viewer_ip,
                 viewer_addrs: viewer_addrs.to_vec(),
                 viewer_tx: viewer_tx.clone(),
                 request_id: req.request_id,
@@ -847,21 +858,23 @@ fn relay_quota(state: &State, p: &Pending) -> Result<Quota, RejectReason> {
 }
 
 fn relay_join(state: Arc<State>, send: SendStream, recv: RecvStream, join: RelayJoin) {
-    let Ok(session_id) = SessionId::try_from(join.session_id.as_slice()) else {
-        return;
+    let pipe: Pipe = (Box::new(recv), Box::new(send));
+    join_relay(state, &join.session_id, &join.relay_token, pipe);
+}
+
+/// Présente un côté d'une session relay ; la recopie commence quand les deux
+/// côtés sont là. `false` si la session ou le jeton est inconnu.
+fn join_relay(state: Arc<State>, session_id: &[u8], token: &[u8], pipe: Pipe) -> bool {
+    let Ok(session_id) = SessionId::try_from(session_id) else {
+        return false;
     };
-    let pipe = (recv, send);
     let paired = {
         let mut relays = state.relays.lock().expect("verrou sain");
         let Some(slot) = relays.get_mut(&session_id) else {
-            return;
+            return false;
         };
-        let Some(side) = slot
-            .tokens
-            .iter()
-            .position(|t| token_eq(&join.relay_token, t))
-        else {
-            return;
+        let Some(side) = slot.tokens.iter().position(|t| token_eq(token, t)) else {
+            return false;
         };
         match slot.waiting.take() {
             Some((other_side, other)) if other_side != side => {
@@ -885,6 +898,7 @@ fn relay_join(state: Arc<State>, send: SendStream, recv: RecvStream, join: Relay
         Metrics::inc(&state.metrics.relay_sessions_active);
         tokio::spawn(pump(state, a, b, quota));
     }
+    true
 }
 
 async fn pump(state: Arc<State>, a: Pipe, b: Pipe, quota: Quota) {
@@ -929,27 +943,29 @@ const RELAY_CHUNK: usize = 32 * 1024;
 /// de la source : le contrôle de flux ralentit l'émetteur, dont le débit
 /// adaptatif (M3) voit monter la file d'attente et baisse le débit vidéo.
 async fn copy_limited(
-    mut from: RecvStream,
-    mut to: SendStream,
+    mut from: BoxRead,
+    mut to: BoxWrite,
     bps: u64,
     metrics: &Metrics,
 ) -> std::io::Result<u64> {
     let mut bucket = (bps > 0).then(|| TokenBucket::new(bps / 8));
     let mut buf = vec![0u8; RELAY_CHUNK];
     let mut total = 0u64;
-    while let Some(n) = from.read(&mut buf).await.map_err(std::io::Error::other)? {
+    loop {
+        let n = from.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
         if let Some(b) = bucket.as_mut() {
             b.take(n as u64).await;
         }
-        to.write_all(&buf[..n])
-            .await
-            .map_err(std::io::Error::other)?;
+        to.write_all(&buf[..n]).await?;
         total += n as u64;
         metrics
             .relay_bytes_total
             .fetch_add(n as u64, Ordering::Relaxed);
     }
-    let _ = to.finish();
+    let _ = to.shutdown().await;
     Ok(total)
 }
 
