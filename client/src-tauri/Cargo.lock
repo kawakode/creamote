@@ -4728,7 +4728,6 @@ dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
  "getrandom 0.3.4",
- "ring",
  "rustc_version",
  "sha2",
  "subtle",
