@@ -49,12 +49,20 @@ fn link(st: &AppState, code: &str) -> (String, Option<String>) {
     (path, url)
 }
 
+fn public_host(st: &AppState) -> Option<String> {
+    st.public_url.as_deref().and_then(packages::https_host)
+}
+
+/// Exécutables Quick Support disponibles. Celui de macOS lit sa
+/// configuration sur l'URL publique HTTPS de la console : sans elle, il
+/// n'est pas proposé.
 fn quick_support_files(st: &AppState) -> Vec<BaseFile> {
+    let mac = public_host(st).is_some();
     match &st.packages_dir {
         Some(dir) => packages::list(dir)
             .unwrap_or_default()
             .into_iter()
-            .filter(|f| f.kind.is_quick_support())
+            .filter(|f| f.kind.is_quick_support() && (mac || f.kind != Kind::QsMac))
             .collect(),
         None => Vec::new(),
     }
@@ -277,6 +285,7 @@ async fn find_public(st: &AppState, code: &str) -> Result<PublicPackage, Box<Res
                 server_pin: st.server_pin.clone(),
                 code: code.to_owned(),
                 org: pkg.entity_name,
+                public_host: public_host(st),
             },
         }),
         Ok(None) => Err(not_found()),
@@ -295,6 +304,7 @@ fn label(kind: Kind) -> &'static str {
     match kind {
         Kind::QsWindows => "Windows (64 bits)",
         Kind::QsLinux => "Linux (x86_64)",
+        Kind::QsMac => "macOS (Apple Silicon et Intel)",
         _ => "",
     }
 }
@@ -346,6 +356,14 @@ pub async fn public_page(
                     .unwrap_or_default()
             )));
         }
+    }
+    if files.iter().any(|f| f.kind == Kind::QsMac) {
+        body.push(p(
+            "macOS : ouvrez l'archive, puis l'application par clic droit › « Ouvrir » si elle \
+             n'est pas signée (ou Réglages Système › Confidentialité et sécurité › « Ouvrir quand \
+             même »). Autorisez ensuite l'enregistrement de l'écran (et l'accessibilité pour le \
+             contrôle) dans Réglages Système › Confidentialité et sécurité, puis relancez-la.",
+        ));
     }
     page(
         StatusCode::OK,
@@ -421,7 +439,11 @@ pub async fn public_file(
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
+        HeaderValue::from_static(if file.ends_with(".zip") {
+            "application/zip"
+        } else {
+            "application/octet-stream"
+        }),
     );
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
         h.insert(header::CONTENT_DISPOSITION, v);
@@ -436,4 +458,30 @@ pub async fn public_file(
         HeaderValue::from_static("no-referrer"),
     );
     resp
+}
+
+/// Configuration d'un Quick Support macOS, qui ne connaît que l'hôte de la
+/// console et son code (nom du bundle) : `GET /api/v1/public/qs/{code}`.
+pub async fn public_config(
+    State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Path(code): Path<String>,
+) -> Response {
+    use axum::response::IntoResponse;
+    if let Some(r) = rate_limited(&st, ip) {
+        return r;
+    }
+    match find_public(&st, &code).await {
+        Ok(pkg) => Json(json!({
+            "server": pkg.support.server,
+            "server_pin": pkg.support.server_pin,
+            "org": pkg.support.org,
+        }))
+        .into_response(),
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "not_found", "message": "Quick Support inconnu ou révoqué" })),
+        )
+            .into_response(),
+    }
 }

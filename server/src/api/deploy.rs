@@ -341,7 +341,7 @@ fn os_label(kind: Kind) -> &'static str {
         Kind::Pkg => "macOS (Apple Silicon et Intel) : paquet d'installation",
         Kind::Deb => "Linux : paquet .deb",
         Kind::Rpm => "Linux : paquet .rpm",
-        Kind::QsWindows | Kind::QsLinux => "Quick Support",
+        Kind::QsWindows | Kind::QsLinux | Kind::QsMac => "Quick Support",
     }
 }
 
@@ -464,7 +464,7 @@ pub async fn public_file(
                     Kind::Pkg => "application/octet-stream",
                     Kind::Deb => "application/vnd.debian.binary-package",
                     Kind::Rpm => "application/x-rpm",
-                    Kind::QsWindows | Kind::QsLinux => "application/octet-stream",
+                    Kind::QsWindows | Kind::QsLinux | Kind::QsMac => "application/octet-stream",
                 };
                 (g.bytes, ct)
             }
